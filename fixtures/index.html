@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Controlled media test</title>
+<video src="sample.webm" controls loop></video>
+<button onclick="ad=!ad;document.body.classList.toggle('ad')">Toggle synthetic ad</button>
+<button onclick="const m=document.querySelector('video');m.replaceWith(m.cloneNode(true))">Replace video</button>
+<button onclick="document.querySelector('video').src='missing.webm'">Media error</button>
+<button onclick="ma.reset()">Reset</button>
+<output></output>
+<script src="../app/src/main/assets/media.js"></script>
+<script>
+let ad=true
+window.maDetect=()=>ad?{}:null
+ma.install(1.25,{rate:4,mute:true})
+setInterval(()=>document.querySelector('output').value=ma.rates()+' muted='+document.querySelector('video').muted,300)
+</script>

@@ -1,0 +1,230 @@
+package com.mediaassistant.app
+
+import android.os.*
+import android.content.*
+import android.widget.Toast
+import androidx.activity.*
+import androidx.activity.compose.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    val tabs=mutableStateListOf<Tab>()
+    var current by mutableStateOf<Tab?>(null)
+    var source by mutableStateOf("")
+    var section by mutableStateOf("stars")
+    var full by mutableStateOf<android.view.View?>(null)
+    var callback:android.webkit.WebChromeClient.CustomViewCallback?=null
+    fun exitFull(){
+        full=null
+        val old=callback;callback=null;old?.onCustomViewHidden()
+    }
+    override fun dispatchKeyEvent(event:android.view.KeyEvent):Boolean{
+        if(page==1 && event.action==android.view.KeyEvent.ACTION_DOWN && event.isAltPressed){
+            val tab=current
+            if(tab!=null && !tab.dead){
+                val key=event.keyCode
+                if(key==android.view.KeyEvent.KEYCODE_0){
+                    tab.rate(1.0);return true
+                }
+                if(key==android.view.KeyEvent.KEYCODE_DPAD_UP||key==android.view.KeyEvent.KEYCODE_DPAD_DOWN){
+                    val old=get("speed:"+host(tab.url)).toDoubleOrNull()?:1.0
+                    val step=if(key==android.view.KeyEvent.KEYCODE_DPAD_UP)1 else -1
+                    tab.rate(speeds[(speeds.indexOf(old)+step).coerceIn(0,speeds.lastIndex)])
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+    fun clearLocal(){
+        tabs.forEach{if(!it.dead)it.web.clearCache(true);it.close()}
+        tabs.clear();current=null;source=""
+        val retained=entries("stars").toSet()+Playback.instance?.queue.orEmpty()
+        contentResolver.persistedUriPermissions.filterNot{it.uri.toString() in retained}.forEach{
+            runCatching{contentResolver.releasePersistableUriPermission(it.uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+        }
+        val edit=prefs.edit().remove("history").remove("plays")
+        prefs.all.keys.filter{it.startsWith("resume:")||it.startsWith("speed:")||it.startsWith("allow:")}.forEach{edit.remove(it)}
+        edit.apply();revision++
+        runCatching{
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            android.webkit.WebStorage.getInstance().deleteAllData()
+        }.onFailure{fail(t("WebView cleanup unavailable","无法清理浏览器"))}
+    }
+    override fun onDestroy(){exitFull();tabs.forEach{it.close()};super.onDestroy()}
+    private val notifications=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){
+        note(if(it)t("Tap again to start","再次点击启动") else t("Notifications required for safe exit","需要通知权限以安全退出"))
+    }
+    fun activate(mode:String){
+        runCatching {
+            when {
+                !android.provider.Settings.canDrawOverlays(this)->startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:$packageName")))
+                Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0->{
+                    if(on("asked")&&!shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")){
+                        startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+                    }else{
+                        put("asked","1")
+                        notifications.launch("android.permission.POST_NOTIFICATIONS")
+                    }
+                }
+                !allowed()->startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+                !showShade(mode)->fail(t("Overlay unavailable","无法使用悬浮窗"))
+            }
+        }.onFailure{fail(t("Check system permissions","检查系统权限"))}
+    }
+    @Composable fun ShadeButtons(){
+        Text(t("Allow overlays and notifications, then tap again. Double tap or hold to exit.","请允许悬浮窗和通知后再次点击。双击或长按退出。"))
+        Row(Modifier.horizontalScroll(rememberScrollState())){
+            Button({activate("black")}){Text(t("Black screen","黑屏"))}
+            TextButton({activate("panel")}){Text(t("Float","悬浮窗"))}
+            if(Shade.mode!="")TextButton({stopService(Intent(this@MainActivity,Shade::class.java))}){Text(t("Exit","退出"))}
+        }
+    }
+    val prefs by lazy { getSharedPreferences("local", MODE_PRIVATE) }
+    var revision by mutableIntStateOf(0)
+    var page by mutableIntStateOf(0)
+    var error by mutableStateOf("")
+    fun get(key:String, fallback:String=""):String {
+        revision
+        return prefs.getString(key,fallback) ?: fallback
+    }
+    fun put(key:String,value:String) {
+        prefs.edit().putString(key,value).apply()
+        revision++
+    }
+    fun on(key:String) = get(key)=="1"
+    fun t(en:String,zh:String)=if(get("lang",Locale.getDefault().language)=="zh") zh else en
+    fun note(s:String) = Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
+    fun fail(s:String){ error=s; note(s) }
+    override fun onResume(){ super.onResume(); revision++ }
+    override fun onCreate(state:Bundle?){
+        super.onCreate(state)
+        domains=blockedDomains+entries("hosts")
+        enableEdgeToEdge()
+        page=state?.getInt("page") ?: get("start").toIntOrNull() ?: 0
+        setContent {
+            val teal=Color(0xFF006B60)
+            val black=on("oled")
+            val scheme=if(on("light")&&!black) lightColorScheme(primary=teal,primaryContainer=Color(0xFFAFF6E3),onPrimaryContainer=Color(0xFF00382F))
+                else darkColorScheme(primary=Color(0xFF79DAC6),onPrimary=Color(0xFF00382F),primaryContainer=Color(0xFF124C46),onPrimaryContainer=Color(0xFFAFF6E3),background=if(black) Color.Black else Color(0xFF111817))
+            MaterialTheme(colorScheme=scheme){ Shell() }
+        }
+    }
+    override fun onSaveInstanceState(out:Bundle){ out.putInt("page",page); super.onSaveInstanceState(out) }
+    fun names()=listOf(t("Home","主页"),t("Browser","浏览器"),t("Player","播放"),t("Library","收藏"),t("Settings","设置"),t("Diagnostics","诊断"))
+    @Composable fun Shell(){
+        val names=names()
+        full?.let{v->BackHandler{exitFull()};androidx.compose.ui.viewinterop.AndroidView({v},Modifier.fillMaxSize());return}
+        BackHandler(page!=0){page=0}
+        Scaffold(bottomBar={
+            NavigationBar {
+                names.take(5).forEachIndexed { i,s ->
+                    NavigationBarItem(page==i,{page=i},icon={Text(listOf("⌂","◎","▶","★","⚙")[i],style=MaterialTheme.typography.titleLarge)},label={Text(s,maxLines=1)})
+                }
+            }
+        }) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize().imePadding(),contentAlignment=Alignment.TopCenter){
+                key(page){
+                    if(page==1) Browser() else if(page==3)Library() else
+                    Column(Modifier.widthIn(max=760.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        Text(if(page==0) "Media Assistant" else names[page],style=MaterialTheme.typography.headlineMedium)
+                        when(page){
+                            0->Home()
+                            2->Player()
+                            4->Options()
+                            5->SelectionContainerReport()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    @Composable fun Home(){
+        Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+            Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(t("Listen in the dark","黑屏聆听"),style=MaterialTheme.typography.headlineSmall)
+                Text(t("Simulated black keeps the display awake. Video decoding and battery use can continue. Other apps may restrict playback.","模拟黑屏保持屏幕唤醒，视频仍可能解码和耗电。其他应用可限制播放。"))
+                ShadeButtons()
+            }
+        }
+        Summary()
+        if(!on("hideSites"))Tools{TextButton({browse("https://m.youtube.com")}){Text("YouTube")};TextButton({browse("https://music.youtube.com")}){Text("YouTube Music")};TextButton({browse("https://www.bilibili.com")}){Text("Bilibili")}}
+        TextButton({section="plays";page=3}){Text(t("Playback history","播放历史"))}
+        names().drop(1).forEachIndexed { i,s -> OutlinedButton({page=i+1},Modifier.fillMaxWidth()){Text(s)} }
+    }
+    @Composable fun Toggle(label:String,key:String){
+        Row(Modifier.fillMaxWidth().clickable{put(key,if(on(key))"0" else "1")},verticalAlignment=Alignment.CenterVertically){
+            Text(label,Modifier.weight(1f))
+            Switch(on(key),{put(key,if(it)"1" else "0")})
+        }
+    }
+    @Composable fun Heading(s:String)=Text(s,style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+    @Composable fun Options(){
+        TextButton({put("lang",t("zh","en"))}){Text("English / 简体中文")}
+        Heading(t("Appearance","外观"))
+        Row { listOf(t("Light","浅色"),t("Dark","深色"),"AMOLED").forEachIndexed{i,s->
+            TextButton({put("light",if(i==0)"1" else "0");put("oled",if(i==2)"1" else "0")}){Text(s)}
+        } }
+        Heading(t("Browser and privacy","浏览器和隐私"))
+        Toggle(t("Hide website shortcuts","隐藏网站快捷方式"),"hideSites")
+        Toggle(t("Disable JavaScript","禁用 JavaScript"),"noJS")
+        LaunchedEffect(on("noJS")){tabs.filterNot{it.dead}.forEach{it.web.settings.javaScriptEnabled=!on("noJS")}}
+        Toggle(t("Stop recording history (cookies remain)","不记录历史（保留 Cookie）"),"noLog")
+        TextButton({clearLocal()}){Text(t("Close tabs and clear history, storage and cookies","关闭标签并清除历史、存储和 Cookie"))}
+        Heading(t("Web ad management • experimental","网页广告管理 • 实验性"))
+        Toggle(t("Block known ad hosts and frames","过滤广告域名和框架"),"filter")
+        Toggle(t("Click visible skip buttons","点击可见跳过按钮"),"skip")
+        Toggle(t("Mute detected ads","静音已识别广告"),"mute")
+        Toggle(t("Accelerate detected ads","加速已识别广告"),"accel")
+        Tools{ listOf("2","4","8","16").forEach{r->FilterChip(get("adRate","2")==r,{put("adRate",r)},{Text("$r×")})} }
+        Text(t("Reload tabs to apply. Detection limited to compatible YouTube layouts. Reset disables rules for this site.","刷新生效。仅识别部分 YouTube 布局。重置会停用该网站规则。"))
+        Heading(t("Black screen & floating controls","黑屏和悬浮控制"))
+        Toggle(t("Dim overlay window","降低亮度"),"dim")
+        Toggle(t("Also exit on single tap","单击退出"),"single")
+        Toggle(t("Larger controls","大按钮"),"large")
+        Toggle(t("Translucent controls","半透明"),"fade")
+        Toggle(t("Dismiss bubble after 1 minute","一分钟后关闭悬浮窗"),"hide")
+        Heading(t("Start page","启动页面"))
+        Row(Modifier.horizontalScroll(rememberScrollState())){names().take(5).forEachIndexed{i,s->
+            FilterChip(get("start","0")=="$i",{put("start","$i")},{Text(s)})
+        }}
+        Modes();Documents()
+        OutlinedButton({page=5}){Text(names()[5])}
+    }
+    @Composable fun SelectionContainerReport(){
+        revision
+        val stage by Playback.stage.collectAsState()
+        val report="""Media Assistant 1.0 • Android ${Build.VERSION.RELEASE}
+WebView ${runCatching{android.webkit.WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "—"}
+Tabs ${tabs.size} • JS ${!on("noJS")}
+HTML 0.25–4× • 8/16× experimental
+Rules v1 • ${domains.size} hosts • ${hits.get()} blocked
+MediaPlayer / MediaSession • $stage
+Playback service ${Playback.instance!=null}
+Overlay permission ${android.provider.Settings.canDrawOverlays(this)}
+Notifications ${getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()}
+Overlay service ${Shade.mode.ifBlank{"off"}}
+$error"""
+        androidx.compose.foundation.text.selection.SelectionContainer{Text(report)}
+        Documents(report)
+        Text(t("Background web playback varies. System bars can remain visible over black. No guaranteed ad removal.","网页后台播放因网站而异。黑屏时系统栏可能仍可见。无法保证去广告。"))
+        TextButton({
+            stopService(Intent(this@MainActivity,Shade::class.java))
+            stopService(Intent(this@MainActivity,Playback::class.java))
+            listOf("filter","mute","skip","accel","dim","single").forEach{put(it,"0")}
+            tabs.filterNot{it.dead}.forEach{it.web.evaluateJavascript("window.ma?.reset()",null)}
+        }){Text(t("Stop services and reset experiments","停止服务并重置实验功能"))}
+        Heading(t("Open source licenses","开源许可"))
+        Text("AndroidX • Compose • Kotlin • kotlinx.coroutines • JetBrains annotations • Guava ListenableFuture\nApache License 2.0")
+        var show by remember{mutableStateOf(false)}
+        TextButton({show=!show}){Text(t("License text","许可文本"))}
+        if(show)Text(remember{assets.open("apache.txt").bufferedReader().use{it.readText()}})
+    }
+}

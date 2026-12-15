@@ -48,6 +48,7 @@ import org.json.JSONObject
                     val obj=JSONObject(text)
                     val valid=obj.keys().asSequence().filter{portable(it,obj.optString(it))}.toList()
                     require(valid.isNotEmpty())
+                    if("noPip" in valid && "noMusicPip" !in valid)put("noMusicPip",obj.optString("noPip"))
                     valid.forEach{put(it,obj.optString(it))}
                 }
                 note(t("Imported","已导入"))

@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
     var mini by mutableStateOf(false)
     val webPage get()=page==1 || page==6
     val playingTab get()=current?.takeIf{it.playing && !it.dead} ?: tabs.firstOrNull{!it.dead && it.playing}
+    private fun autoPictureEnabled(tab:Tab?) = tab!=null && !on(if(tab.destination==6)"noMusicPip" else "noPip")
     private var pipTab by mutableStateOf<Tab?>(null)
     private fun pictureParams(tab:Tab?,auto:Boolean):android.app.PictureInPictureParams{
         val builder=android.app.PictureInPictureParams.Builder()
@@ -42,7 +43,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onUserLeaveHint(){
         super.onUserLeaveHint()
-        if(Build.VERSION.SDK_INT<31 && playingTab!=null && !on("noPip") && Shade.mode!="black") picture(playingTab)
+        if(Build.VERSION.SDK_INT<31 && autoPictureEnabled(playingTab) && Shade.mode!="black") picture(playingTab)
     }
     override fun onPictureInPictureModeChanged(active:Boolean,c:android.content.res.Configuration){
         super.onPictureInPictureModeChanged(active,c)
@@ -217,6 +218,7 @@ class MainActivity : ComponentActivity() {
             if(get("adRate") in listOf("","4"))edit.putString("adRate","16")
             edit.apply()
         }
+        if(!prefs.contains("noMusicPip"))put("noMusicPip",get("noPip","0"))
         if(!prefs.contains("mute"))put("mute","1")
         domains=blockedDomains+entries("hosts")
         enableEdgeToEdge()
@@ -252,7 +254,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val dark=Shade.mode=="black"
-        val autoPip=playingTab!=null && !on("noPip") && !dark
+        val autoPip=autoPictureEnabled(playingTab) && !dark
         LaunchedEffect(autoPip,mini,playingTab,current,full){
             if(mini)return@LaunchedEffect
             if(Build.VERSION.SDK_INT>=31 && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)){
@@ -319,10 +321,10 @@ class MainActivity : ComponentActivity() {
         TextButton({section="plays";page=3}){Text(t("Playback history","播放历史"))}
         destinations.drop(1).forEach { i -> OutlinedButton({selectPage(i)},Modifier.fillMaxWidth()){Text(names()[i])} }
     }
-    @Composable fun Toggle(label:String,key:String){
+    @Composable fun Toggle(label:String,key:String,inverted:Boolean=false){
         Row(Modifier.fillMaxWidth().clickable{put(key,if(on(key))"0" else "1")},verticalAlignment=Alignment.CenterVertically){
             Text(label,Modifier.weight(1f))
-            Switch(on(key),{put(key,if(it)"1" else "0")})
+            Switch(on(key) xor inverted,{put(key,if(it xor inverted)"1" else "0")})
         }
     }
     @Composable fun Heading(s:String)=Text(s,style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
@@ -334,8 +336,11 @@ class MainActivity : ComponentActivity() {
         Row { listOf(t("Light","浅色"),t("Dark","深色"),"AMOLED").forEachIndexed{i,s->
             TextButton({put("light",if(i==0)"1" else "0");put("oled",if(i==2)"1" else "0")}){Text(s)}
         } }
+        Heading(t("Automatic picture-in-picture","自动画中画"))
+        Toggle("YouTube","noPip",inverted=true)
+        Toggle("YouTube Music","noMusicPip",inverted=true)
+        Text(t("Open a video window when leaving the app during playback. Manual PiP stays available.","播放时离开应用会自动打开小窗。关闭后仍可手动打开画中画。"))
         Heading(t("Browser and privacy","浏览器和隐私"))
-        Toggle(t("Disable automatic web picture-in-picture","关闭网页自动画中画"),"noPip")
         Toggle(t("Disable JavaScript","禁用 JavaScript"),"noJS")
         LaunchedEffect(on("noJS")){tabs.filterNot{it.dead}.forEach{it.web.settings.javaScriptEnabled=!on("noJS")}}
         Toggle(t("Stop recording history (cookies remain)","不记录历史（保留 Cookie）"),"noLog")
@@ -348,9 +353,10 @@ class MainActivity : ComponentActivity() {
         Toggle(t("Accelerate detected ads","加速已识别广告"),"accel")
         Tools{ listOf("2","4","8","16").forEach{r->FilterChip(get("adRate","16")==r,{put("adRate",r)},{Text("$r×")})} }
         Text(t("Reload tabs to apply. Detection limited to compatible YouTube layouts. Reset disables rules for this site.","刷新生效。仅识别部分 YouTube 布局。重置会停用该网站规则。"))
-        Heading(t("Black screen & floating controls","黑屏和悬浮控制"))
+        Heading(t("Black screen","黑屏"))
         Toggle(t("Dim overlay window","降低亮度"),"dim")
         Toggle(t("Also exit on single tap","单击退出"),"single")
+        Heading(t("Floating controls","悬浮控制"))
         Toggle(t("Larger controls","大按钮"),"large")
         Toggle(t("Translucent expanded menu","展开菜单半透明"),"fade")
         Toggle(t("Dismiss bubble after 1 minute","一分钟后关闭悬浮窗"),"hide")

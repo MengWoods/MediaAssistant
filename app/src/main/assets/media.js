@@ -4,9 +4,12 @@ const youtube=/^(www\.|m\.)?youtube\.com$/.test(location.hostname)
 if(youtube){
  const style=document.createElement('style')
  style.textContent=`@media(orientation:portrait){
- ytm-watch #player-container-id,ytm-watch .player-container,#player-container-id{
+ html:not(:fullscreen):not(:has(:fullscreen,[data-ma-playing])) :is(
+ ytm-watch .player-container,#player-container-id,#player-container-id .html5-video-player,
+ #player-container-id .html5-video-container,#player-container-id video.html5-main-video){
+ height:56.25vw!important;max-height:none!important;
  width:100vw!important;max-width:none!important;margin-inline:0!important;padding-inline:0!important;left:0!important}
- #player-container-id video.html5-main-video{width:100%!important;left:0!important;object-fit:contain!important}
+ #player-container-id video.html5-main-video{top:0!important;object-fit:contain!important}
  }`
  document.head?.appendChild(style)
 }
@@ -50,14 +53,14 @@ function scan(){
   if(config.mute&&!m.muted){state.mutedByUs=true;m.muted=true}
   if(config.skip&&ad.button){
    const now=Date.now()
-   if(state.button!==ad.button||now-state.lastClick>=800){
+   if(state.button!==ad.button||now-state.lastClick>=300){
     state.button=ad.button;state.lastClick=now
     ad.button.click()
    }
   }
  }
  clearTimeout(timer)
- if(saved.size)timer=setTimeout(scan,250)
+ if(saved.size)timer=setTimeout(scan,config.skip?100:250)
 }
 let scheduled=false
 const observer=new MutationObserver(()=>{
@@ -79,7 +82,7 @@ window.ma={
    document.head?.appendChild(style)
   }
   scan()
-  observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class','disabled','aria-disabled','hidden']})
+  observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class','disabled','aria-disabled','hidden','aria-hidden']})
  },
  speed(s){preferred=s;media().forEach(m=>{apply(m,s);const old=saved.get(m);if(old)old.applied=null})},
  reset(){this.install(1);this.speed(1)},

@@ -30,6 +30,19 @@ function movie(){
   assert.equal(m.playbackRate,1.5);assert(!m.muted)
  }
  assert.equal(clicks,3)
+ const realNow=Date.now
+ let now=1000
+ Date.now=()=>now
+ m.ad={button:reused}
+ await scan()
+ now+=299
+ await scan()
+ assert.equal(clicks,4)
+ now++
+ await scan()
+ assert.equal(clicks,5)
+ Date.now=realNow
+ m.ad=null;await scan()
  m.ad={};await scan();nodes=[b];await scan()
  assert(!m.muted);assert.equal(m.playbackRate,1.5)
  b.ad={};await scan();b.playbackRate=2;b.muted=false;b.error()

@@ -17,7 +17,10 @@ global.document={
 }
 require('../app/src/main/assets/media.js')
 ma.install(1,{filter:true})
-assert(styles.some(s=>s.textContent.includes('100vw')))
+const layout=styles[0].textContent
+assert(layout.includes('100vw')&&layout.includes('56.25vw'))
+assert(layout.includes('object-fit:contain'))
+assert(layout.includes(':fullscreen')&&layout.includes('[data-ma-playing]'))
 assert(document.getElementById('maCosmetic').textContent.includes('ytm-ad-slot-renderer'))
 ma.compact(true)
 assert(!videos[0]['data-ma-playing'])

@@ -13,6 +13,19 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class StartupTest {
+    @Test fun musicInheritsLegacyPipPreferenceOnce(){
+        val prefs=org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("local",0)
+        prefs.edit().putString("noPip","1").commit()
+        Robolectric.buildActivity(MainActivity::class.java).use { controller ->
+            controller.setup()
+            assertTrue(controller.get().on("noMusicPip"))
+            controller.get().put("noMusicPip","0")
+            controller.recreate()
+            assertFalse(controller.get().on("noMusicPip"))
+            assertTrue(controller.get().on("noPip"))
+        }
+    }
+
     @Test fun sleepCanBeCancelledAndRescheduled(){
         Robolectric.buildActivity(MainActivity::class.java).use { controller ->
             controller.setup()

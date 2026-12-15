@@ -1,0 +1,31 @@
+const assert=require('node:assert/strict')
+global.window=global
+global.addEventListener=()=>{}
+global.location={hostname:'m.youtube.com'}
+global.MutationObserver=class{observe(){} disconnect(){}}
+const styles=[]
+function video(paused){
+ return {tagName:'VIDEO',paused,addEventListener(){},
+  setAttribute(k){this[k]=true},removeAttribute(k){delete this[k]}}
+}
+const videos=[video(true),video(false)]
+global.document={
+ head:{appendChild(s){styles.push(s)}},
+ createElement(){return {remove(){styles.splice(styles.indexOf(this),1)}}},
+ getElementById(id){return styles.find(s=>s.id===id)},
+ querySelectorAll(s){return s==='video,audio'?videos:videos.filter(v=>v['data-ma-playing'])}
+}
+require('../app/src/main/assets/media.js')
+ma.install(1,{filter:true})
+assert(styles.some(s=>s.textContent.includes('100vw')))
+assert(document.getElementById('maCosmetic').textContent.includes('ytm-ad-slot-renderer'))
+ma.compact(true)
+assert(!videos[0]['data-ma-playing'])
+assert(videos[1]['data-ma-playing'])
+assert(document.getElementById('maPip'))
+ma.compact(false)
+assert(!videos[1]['data-ma-playing'])
+assert(!document.getElementById('maPip'))
+ma.reset()
+assert(!document.getElementById('maCosmetic'))
+console.log('PASS picture-in-picture and filter cleanup')

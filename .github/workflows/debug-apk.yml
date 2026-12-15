@@ -1,4 +1,4 @@
-name: Build debug APK
+name: Verify Android build
 
 on:
   push:
@@ -40,13 +40,7 @@ jobs:
         run: |
           node fixtures/controller.cjs
           node fixtures/detection.cjs
+          node fixtures/picture.cjs
 
-      - name: Run unit tests and build APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v7
-        with:
-          path: app/build/outputs/apk/debug/app-debug.apk
-          archive: false
-          if-no-files-found: error
+      - name: Run unit tests and build unsigned release
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease

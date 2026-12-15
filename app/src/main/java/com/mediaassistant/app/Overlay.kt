@@ -32,7 +32,7 @@ fun Context.showShade(action:String)=runCatching {
 class ShadeTile:TileService(){
     override fun onClick(){
         if(isLocked) return
-        if(Shade.mode=="black") stopService(Intent(this,Shade::class.java))
+        if(Shade.mode=="black") showShade("restore")
         else if(!allowed() || !showShade("black")) {
             if(Build.VERSION.SDK_INT>=34) startActivityAndCollapse(PendingIntent.getActivity(this,1,homeIntent(),immutable))
             else startActivityAndCollapse(homeIntent())
@@ -48,28 +48,51 @@ class Shade:Service(){
     private var view:View?=null
     private var returnPanel=false
     private val lock=object:BroadcastReceiver(){
-        override fun onReceive(c:Context,i:Intent){stopSelf()}
+        override fun onReceive(c:Context,i:Intent){
+            if(i.action==Intent.ACTION_SCREEN_OFF){
+                if(!p.getBoolean("panelWanted",false)){stopSelf();return}
+                clear()
+                mode="waiting"
+            } else if(mode=="waiting" && !locked()) showShade("panel")
+        }
     }
     override fun onCreate(){
         super.onCreate()
-        registerReceiver(lock,IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(lock,IntentFilter(Intent.ACTION_SCREEN_OFF).apply{
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+        })
     }
+    private fun locked()=getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+        !getSystemService(PowerManager::class.java).isInteractive
     override fun onBind(i:Intent)=null
     override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
-        val action=i?.action
-        if(action !in listOf("black","panel") || !allowed() || getSystemService(KeyguardManager::class.java).isKeyguardLocked){
+        val wanted=p.getBoolean("panelWanted",false)
+        val action=when(i?.action){
+            null,"restore"->if(wanted)"panel" else "exit"
+            else->i.action
+        }
+        if(action !in listOf("black","panel") || !allowed() || (locked() && !wanted)){
+            p.edit().remove("panelWanted").apply()
             stopSelf(); return START_NOT_STICKY
         }
+        if(action=="panel") p.edit().putBoolean("panelWanted",true).apply()
         runCatching {
             val exit=PendingIntent.getService(this,0,Intent(this,Shade::class.java).setAction("exit"),immutable)
             val zh=p.getString("lang",java.util.Locale.getDefault().language)=="zh"
-            val msg=if(zh)"长按退出黑屏" else "Hold to exit black screen"
+            val msg=if(p.getString("single","")=="1"){
+                if(zh)"单击退出黑屏" else "Tap to exit black screen"
+            }else if(zh)"连续三击退出黑屏" else "Triple tap to exit black screen"
             startForeground(12,builder("shade","Overlay").setContentTitle("Media Assistant")
                 .setContentText(if(action=="black")msg else if(zh)"悬浮控制" else "Floating controls")
                 .addAction(android.R.drawable.ic_delete,if(zh)"退出" else "Exit",exit).build())
-            if(action=="black") black() else panel(false)
+            when {
+                locked()->{clear();mode="waiting"}
+                action=="black"->black()
+                else->panel(false)
+            }
         }.onFailure { stopSelf() }
-        return START_NOT_STICKY
+        return if(p.getBoolean("panelWanted",false)) START_STICKY else START_NOT_STICKY
     }
     private fun clear(){
         handler.removeCallbacksAndMessages(null)
@@ -77,31 +100,40 @@ class Shade:Service(){
         view=null
     }
     private fun black(){
-        returnPanel=mode=="panel"
+        returnPanel=p.getBoolean("panelWanted",false)
         clear()
-        val params=LP(-1,-1,LP.TYPE_APPLICATION_OVERLAY,LP.FLAG_NOT_FOCUSABLE or LP.FLAG_KEEP_SCREEN_ON or LP.FLAG_LAYOUT_IN_SCREEN,PixelFormat.OPAQUE)
+        val params=LP(-1,-1,LP.TYPE_APPLICATION_OVERLAY,LP.FLAG_NOT_FOCUSABLE or LP.FLAG_KEEP_SCREEN_ON or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS,PixelFormat.OPAQUE)
+        if(Build.VERSION.SDK_INT>=30){
+            params.setFitInsetsTypes(0)
+            params.layoutInDisplayCutoutMode=LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
         if(p.getString("dim","")=="1") params.screenBrightness=0.01f
         val v=View(this)
         v.setBackgroundColor(Color.BLACK)
         fun leave(){
             if(returnPanel) showShade("panel").also{if(!it)stopSelf()} else stopSelf()
         }
+        val taps=TapSequence(ViewConfiguration.getDoubleTapTimeout().toLong(),
+            ViewConfiguration.get(this).scaledDoubleTapSlop)
         val gestures=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e:MotionEvent)=true
-            override fun onDoubleTap(e:MotionEvent):Boolean{leave();return true}
-            override fun onLongPress(e:MotionEvent){leave()}
-            override fun onSingleTapConfirmed(e:MotionEvent):Boolean{
-                if(p.getString("single","")=="1")leave()
+            override fun onSingleTapUp(e:MotionEvent):Boolean{
+                if(p.getString("single","")=="1" || taps.tap(e.eventTime,e.x,e.y)) leave()
                 return true
             }
         })
-        v.setOnTouchListener{_,event->gestures.onTouchEvent(event);true}
+        gestures.setOnDoubleTapListener(null)
+        v.setOnTouchListener{_,event->
+            if(event.pointerCount>1 || event.actionMasked==MotionEvent.ACTION_CANCEL)taps.reset()
+            gestures.onTouchEvent(event);true
+        }
         wm.addView(v,params); view=v; mode="black"
-        handler.postDelayed({stopSelf()},2*60*60*1000L)
+        handler.postDelayed({leave()},2*60*60*1000L)
     }
     private fun panel(open:Boolean){
         clear()
-        val side=((if(p.getString("large","")=="1")60 else 48)*resources.displayMetrics.density).toInt()
+        val desired=((if(p.getString("large","")=="1")60 else 48)*resources.displayMetrics.density).toInt()
+        val side=if(open)minOf(desired,resources.displayMetrics.widthPixels/7) else desired
         val params=LP(-2,-2,LP.TYPE_APPLICATION_OVERLAY,LP.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
         params.gravity=Gravity.TOP or Gravity.LEFT
         params.alpha=if(p.getString("fade","")=="1")0.65f else 0.96f
@@ -116,7 +148,7 @@ class Shade:Service(){
             val btn=TextView(this)
             btn.text=symbol;btn.contentDescription=label;btn.gravity=Gravity.CENTER;btn.textSize=21f
             btn.setTextColor(Color.WHITE)
-            btn.setOnClickListener{runCatching{action()}.onFailure{stopSelf()}}
+            btn.setOnClickListener{runCatching{action()}.onFailure{if(mode=="panel")panel(false)}}
             box.addView(btn,side,side)
             return btn
         }
@@ -154,6 +186,6 @@ class Shade:Service(){
         if(mode=="panel")runCatching{panel(false)}.onFailure{stopSelf()}
     }
     override fun onDestroy(){
-        clear();mode="";unregisterReceiver(lock);super.onDestroy()
+        p.edit().remove("panelWanted").apply();clear();mode="";unregisterReceiver(lock);super.onDestroy()
     }
 }

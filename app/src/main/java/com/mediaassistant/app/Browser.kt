@@ -32,6 +32,7 @@ class Tab(val a:MainActivity){
     var status by mutableStateOf("")
     var download by mutableStateOf("")
     var dead by mutableStateOf(false)
+    var playing by mutableStateOf(false)
     var desktop by mutableStateOf(false)
     val web=WebView(a)
     private val mobile=web.settings.userAgentString
@@ -67,7 +68,7 @@ class Tab(val a:MainActivity){
             }
             override fun onPageStarted(v:WebView,u:String,b:android.graphics.Bitmap?){
                 if(host(u)==""){v.stopLoading();return}
-                site=host(u);url=u;input=u;status="…"
+                playing=false;site=host(u);url=u;input=u;status="…"
             }
             override fun doUpdateVisitedHistory(v:WebView,u:String,reload:Boolean){
                 if(host(u)!=""){
@@ -138,44 +139,65 @@ fun MainActivity.browse(url:String){
         w.onResume()
         onDispose{if(!tab.dead && tab in tabs && tab!=current)w.onPause()}
     }
+    val youtube=host(tab.url) in setOf("www.youtube.com","m.youtube.com","youtube.com","music.youtube.com")
+    var expanded by remember(tab,youtube){mutableStateOf(!youtube)}
+    var speedBar by remember(tab){mutableStateOf(false)}
     fun submit(){address(tab.input)?.let{tab.load(it)}?:note(t("Enter HTTPS URL or search","请输入 HTTPS 网址或搜索"))}
     BackHandler{if(w.canGoBack())w.goBack() else page=0}
     Column(Modifier.fillMaxSize()){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            OutlinedTextField(tab.input,{tab.input=it},Modifier.weight(1f),singleLine=true,placeholder={Text(t("Search or enter HTTPS URL","搜索或输入网址"))},
-                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),keyboardActions=KeyboardActions(onGo={submit()}))
-            TextButton({submit()}){Text(t("Go","访问"))}
-        }
-        Tools{
-            TextButton({if(w.canGoBack())w.goBack()}){Text("←")}
-            TextButton({if(w.canGoForward())w.goForward()}){Text("→")}
-            TextButton({w.reload()}){Text("↻")}
-            TextButton({record("stars",tab.url)}){Text(if(tab.url in entries("stars"))"★" else "☆")}
-            TextButton({newTab()}){Text("+")}
-            tabs.forEachIndexed{i,v->FilterChip(v==tab,{current=v},{Text("${i+1} ${host(v.url).take(16)}")})}
-            TextButton({close()}){Text("×")}
-            TextButton({source=tab.url;page=2}){Text(t("Direct media","媒体直链"))}
-            TextButton({external(tab.url)}){Text(t("External","外部打开"))}
-            TextButton({tab.toggleLayout()}){Text(if(tab.desktop)t("Mobile","手机") else t("Desktop","桌面"))}
-        }
-        Tools{
-            TextButton({tab.report()}){Text(tab.status.ifBlank{"×?"},maxLines=1)}
-            TextButton({w.evaluateJavascript("window.ma?.toggle()",null)}){Text("▶Ⅱ")}
-            TextButton({
-                put("allow:"+host(tab.url),if(on("allow:"+host(tab.url)))"0" else "1")
-                tab.install()
-            }){Text(if(on("allow:"+host(tab.url)))t("Resume rules","恢复规则") else t("Allow site","网站白名单"))}
-            TextButton({
-                put("speed:"+host(tab.url),"1.0");put("allow:"+host(tab.url),"1")
-                w.evaluateJavascript("window.ma?.reset()"){tab.report()}
-            }){Text(t("Reset","重置"))}
-            speeds.forEach{s->TextButton({
-                tab.rate(s)
-            }){Text("$s×"+if(s>4)"*" else "")}}
-        }
-        if(tab.url==""){
-            listOf("https://m.youtube.com","https://music.youtube.com","https://www.bilibili.com").forEach{u->
-                TextButton({tab.load(u)}){Text(host(u))}
+        if(!mini){
+            Tools{
+                TextButton({expanded=!expanded}){Text(if(expanded)"⌃" else "☰")}
+                TextButton({speedBar=!speedBar;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
+                TextButton({picture()}){Text(t("PiP","小窗"))}
+                if(youtube)TextButton({subscribe(tab)}){Text(t("+ Channel","＋订阅"))}
+                TextButton({section="channels";page=3}){Text(t("Feed","订阅流"))}
+            }
+            if(speedBar){
+                val index=speeds.indexOf(get("speed:"+host(tab.url)).toDoubleOrNull()?:1.0).coerceAtLeast(0)
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    TextButton({tab.rate(speeds[(index-1).coerceAtLeast(0)])}){Text("−")}
+                    Slider(index.toFloat(),{tab.rate(speeds[kotlin.math.round(it).toInt()])},
+                        Modifier.weight(1f),valueRange=0f..speeds.lastIndex.toFloat(),steps=speeds.size-2)
+                    TextButton({tab.rate(speeds[(index+1).coerceAtMost(speeds.lastIndex)])}){Text("+")}
+                    TextButton({tab.rate(1.0)}){Text("1×")}
+                }
+            }
+            if(expanded){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    OutlinedTextField(tab.input,{tab.input=it},Modifier.weight(1f),singleLine=true,placeholder={Text(t("Search or enter HTTPS URL","搜索或输入网址"))},
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),keyboardActions=KeyboardActions(onGo={submit()}))
+                    TextButton({submit()}){Text(t("Go","访问"))}
+                }
+                Tools{
+                    TextButton({if(w.canGoBack())w.goBack()}){Text("←")}
+                    TextButton({if(w.canGoForward())w.goForward()}){Text("→")}
+                    TextButton({w.reload()}){Text("↻")}
+                    TextButton({record("stars",tab.url)}){Text(if(tab.url in entries("stars"))"★" else "☆")}
+                    TextButton({newTab()}){Text("+")}
+                    tabs.forEachIndexed{i,v->FilterChip(v==tab,{current=v},{Text("${i+1} ${host(v.url).take(16)}")})}
+                    TextButton({close()}){Text("×")}
+                    TextButton({source=tab.url;page=2}){Text(t("Direct media","媒体直链"))}
+                    TextButton({external(tab.url)}){Text(t("External","外部打开"))}
+                    TextButton({tab.toggleLayout()}){Text(if(tab.desktop)t("Mobile","手机") else t("Desktop","桌面"))}
+                }
+                Tools{
+                    TextButton({tab.report()}){Text(tab.status.ifBlank{"×?"},maxLines=1)}
+                    TextButton({w.evaluateJavascript("window.ma?.toggle()",null)}){Text("▶Ⅱ")}
+                    TextButton({
+                        put("allow:"+host(tab.url),if(on("allow:"+host(tab.url)))"0" else "1")
+                        tab.install()
+                    }){Text(if(on("allow:"+host(tab.url)))t("Resume rules","恢复规则") else t("Allow site","网站白名单"))}
+                    TextButton({
+                        put("speed:"+host(tab.url),"1.0");put("allow:"+host(tab.url),"1")
+                        w.evaluateJavascript("window.ma?.reset()"){tab.report()}
+                    }){Text(t("Reset","重置"))}
+                }
+            }
+            if(tab.url==""){
+                listOf("https://m.youtube.com","https://music.youtube.com","https://www.bilibili.com").forEach{u->
+                    TextButton({tab.load(u)}){Text(host(u))}
+                }
             }
         }
         key(tab){AndroidView({(w.parent as? ViewGroup)?.removeView(w);w},Modifier.fillMaxWidth().weight(1f))}
@@ -200,9 +222,10 @@ fun MainActivity.browse(url:String){
     var filter by remember{mutableStateOf("")}
     var query by remember{mutableStateOf("")}
     Column(Modifier.fillMaxSize().padding(12.dp)){
-        Tools{ listOf("stars" to t("Bookmarks","书签"),"history" to t("History","历史"),"plays" to t("Playback","播放历史")).forEach{(key,title)->
+        Tools{ listOf("channels" to t("Subscriptions","订阅"),"stars" to t("Bookmarks","书签"),"history" to t("History","历史"),"plays" to t("Playback","播放历史")).forEach{(key,title)->
             FilterChip(section==key,{section=key},{Text(title)})
         }}
+        if(section=="channels"){Subscriptions();return@Column}
         OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text(t("Find","搜索"))})
         if(section=="stars"){
             val folders=entries("stars").map{get("folder:"+it)}.distinct().filter{it!=""}

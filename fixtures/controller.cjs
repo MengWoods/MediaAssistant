@@ -20,8 +20,9 @@ function movie(){
  let clicks=0
  global.maDetect=v=>v.ad
  async function scan(){notify();await Promise.resolve()}
+ const reused={click(){clicks++}}
  for(let i=0;i<3;i++){
-  m.ad={button:{click(){clicks++}}}
+  m.ad={button:reused}
   await scan();await scan()
   assert.equal(m.playbackRate,4);assert(m.muted);assert(!b.muted)
   m.ad=null;await scan()

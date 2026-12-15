@@ -1,3 +1,11 @@
+# Publishing an update
+
+Keep a secure backup of the original mediaassistant-update.jks outside Git. This is a private distribution key copied from the original Android debug keystore. Its password is the Android default. Keep the file private and never replace it with a newly generated key.
+
+Increment versionCode and versionName, run tests, commit and push main. With JDK 25, ANDROID_HOME and Build Tools 36.0.0, run `./publish-apk.sh`. The script verifies the signer, application ID and increasing version code before pushing the signed release to the download branch. Compare its public download with dist/MediaAssistant.apk.
+
+# Earlier build notes
+
 # Build and install
 
 ## Standard build

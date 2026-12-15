@@ -4,7 +4,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
 
-val speeds=listOf(0.25,0.5,0.75,1.0,1.25,1.5,1.75,2.0,3.0,4.0,8.0,16.0)
+val speeds=listOf(0.25,0.5,0.75,0.9,1.0,1.1,1.2,1.25,1.3,1.4,1.5,1.6,1.7,1.75,1.8,1.9,2.0,2.25,2.5,2.75,3.0,3.5,4.0,8.0,16.0)
 fun host(url:String)=runCatching {
     val u=URI(url)
     require(u.scheme.equals("https",true)&&u.rawUserInfo==null&&u.port in -1..65535)
@@ -29,7 +29,7 @@ fun blocked(site:String,request:String,domains:Set<String> = blockedDomains):Boo
 }
 fun nextIndex(index:Int,size:Int,step:Int)=Math.floorMod(index+step,size)
 
-val flagKeys="light oled hideSites noJS noLog filter skip mute accel dim single large fade hide audio".split(" ")
+val flagKeys="light oled hideSites noJS noLog filter skip mute accel dim single large fade hide noPip audio".split(" ")
 fun portable(key:String,value:String)=when(key){
     "start"->value in listOf("0","1","2","3","4")
     "adRate"->value in listOf("2","4","8","16")
@@ -44,4 +44,19 @@ fun engine(mode:String,url:String)=when{
     host(url)==""->"reject"
     mode=="player"||mode=="external"->mode
     else->"web"
+}
+
+class TapSequence(private val timeout:Long,private val radius:Int){
+    private var count=0
+    private var last=0L
+    private var x=0f
+    private var y=0f
+    fun reset(){count=0}
+    fun tap(time:Long,px:Float,py:Float):Boolean{
+        if(time-last !in 40L..timeout || kotlin.math.hypot(px-x,py-y)>radius)reset()
+        last=time;x=px;y=py
+        if(++count<3)return false
+        reset()
+        return true
+    }
 }

@@ -15,6 +15,24 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    var mini by mutableStateOf(false)
+    fun picture(){
+        val tab=current ?: return
+        if(tab.dead || isInPictureInPictureMode)return
+        val params=android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(android.util.Rational(16,9)).build()
+        if(!runCatching{enterPictureInPictureMode(params)}.getOrDefault(false))
+            note(t("Picture-in-picture unavailable","画中画不可用，请检查系统权限"))
+    }
+    override fun onUserLeaveHint(){
+        super.onUserLeaveHint()
+        if(Build.VERSION.SDK_INT<31 && page==1 && current?.playing==true && !on("noPip") && Shade.mode!="black") picture()
+    }
+    override fun onPictureInPictureModeChanged(active:Boolean,c:android.content.res.Configuration){
+        super.onPictureInPictureModeChanged(active,c)
+        mini=active
+        current?.takeUnless{it.dead}?.web?.evaluateJavascript("window.ma?.compact($active)",null)
+    }
     val tabs=mutableStateListOf<Tab>()
     var current by mutableStateOf<Tab?>(null)
     var source by mutableStateOf("")
@@ -80,7 +98,8 @@ class MainActivity : ComponentActivity() {
         }.onFailure{fail(t("Check system permissions","检查系统权限"))}
     }
     @Composable fun ShadeButtons(){
-        Text(t("Allow overlays and notifications, then tap again. Double tap or hold to exit.","请允许悬浮窗和通知后再次点击。双击或长按退出。"))
+        Text(t("Allow overlays and notifications, then tap again. ","请允许悬浮窗和通知后再次点击。")+
+            if(on("single"))t("Tap to exit.","单击退出。") else t("Triple tap to exit.","连续三击退出。"))
         Row(Modifier.horizontalScroll(rememberScrollState())){
             Button({activate("black")}){Text(t("Black screen","黑屏"))}
             TextButton({activate("panel")}){Text(t("Float","悬浮窗"))}
@@ -106,6 +125,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume(){ super.onResume(); revision++ }
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
+        if(!prefs.contains("controlsV2")){
+            val edit=prefs.edit().putBoolean("controlsV2",true).putString("single","0").putString("hide","0")
+            for(k in listOf("filter","skip","accel"))if(!prefs.contains(k))edit.putString(k,"1")
+            if(!prefs.contains("adRate"))edit.putString("adRate","4")
+            edit.apply()
+        }
         domains=blockedDomains+entries("hosts")
         enableEdgeToEdge()
         page=state?.getInt("page") ?: get("start").toIntOrNull() ?: 0
@@ -120,17 +145,48 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(out:Bundle){ out.putInt("page",page); super.onSaveInstanceState(out) }
     fun names()=listOf(t("Home","主页"),t("Browser","浏览器"),t("Player","播放"),t("Library","收藏"),t("Settings","设置"),t("Diagnostics","诊断"))
     @Composable fun Shell(){
+        LaunchedEffect(current,page){
+            val tab=current ?: return@LaunchedEffect
+            if(page==1)while(!tab.dead){
+                if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
+                    kotlinx.coroutines.delay(750)
+                    continue
+                }
+                tab.web.evaluateJavascript("Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended)"){
+                    tab.playing=it=="true"
+                }
+                kotlinx.coroutines.delay(750)
+            }
+        }
+        val dark=Shade.mode=="black"
+        val autoPip=page==1 && current?.playing==true && current?.dead==false && !on("noPip") && !dark
+        LaunchedEffect(autoPip){
+            if(Build.VERSION.SDK_INT>=31 && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)){
+                runCatching{
+                    setPictureInPictureParams(android.app.PictureInPictureParams.Builder()
+                        .setAspectRatio(android.util.Rational(16,9)).setAutoEnterEnabled(autoPip).build())
+                }
+            }
+        }
+        LaunchedEffect(dark,mini,full){
+            val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
+            val types=androidx.core.view.WindowInsetsCompat.Type.systemBars()
+            if(dark || mini || full!=null){
+                bars.systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                bars.hide(types)
+            }else bars.show(types)
+        }
         val names=names()
         full?.let{v->BackHandler{exitFull()};androidx.compose.ui.viewinterop.AndroidView({v},Modifier.fillMaxSize());return}
         BackHandler(page!=0){page=0}
         Scaffold(bottomBar={
-            NavigationBar {
+            if(!mini)NavigationBar {
                 names.take(5).forEachIndexed { i,s ->
                     NavigationBarItem(page==i,{page=i},icon={Text(listOf("⌂","◎","▶","★","⚙")[i],style=MaterialTheme.typography.titleLarge)},label={Text(s,maxLines=1)})
                 }
             }
         }) { pad ->
-            Box(Modifier.padding(pad).fillMaxSize().imePadding(),contentAlignment=Alignment.TopCenter){
+            Box(Modifier.padding(if(mini)PaddingValues(0.dp) else pad).fillMaxSize().imePadding(),contentAlignment=Alignment.TopCenter){
                 key(page){
                     if(page==1) Browser() else if(page==3)Library() else
                     Column(Modifier.widthIn(max=760.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -173,6 +229,7 @@ class MainActivity : ComponentActivity() {
             TextButton({put("light",if(i==0)"1" else "0");put("oled",if(i==2)"1" else "0")}){Text(s)}
         } }
         Heading(t("Browser and privacy","浏览器和隐私"))
+        Toggle(t("Disable automatic web picture-in-picture","关闭网页自动画中画"),"noPip")
         Toggle(t("Hide website shortcuts","隐藏网站快捷方式"),"hideSites")
         Toggle(t("Disable JavaScript","禁用 JavaScript"),"noJS")
         LaunchedEffect(on("noJS")){tabs.filterNot{it.dead}.forEach{it.web.settings.javaScriptEnabled=!on("noJS")}}
@@ -201,7 +258,7 @@ class MainActivity : ComponentActivity() {
     @Composable fun SelectionContainerReport(){
         revision
         val stage by Playback.stage.collectAsState()
-        val report="""Media Assistant 1.0 • Android ${Build.VERSION.RELEASE}
+        val report="""Media Assistant 1.1.1 • Android ${Build.VERSION.RELEASE}
 WebView ${runCatching{android.webkit.WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "—"}
 Tabs ${tabs.size} • JS ${!on("noJS")}
 HTML 0.25–4× • 8/16× experimental

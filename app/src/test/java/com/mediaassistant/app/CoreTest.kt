@@ -42,4 +42,21 @@ class CoreTest {
         assertEquals("web",engine("unknown","https://example.com"))
         assertEquals("player",engine("player","https://example.com/sample.mp3"))
     }
+    @Test fun consecutiveNearbyTaps(){
+        val taps=TapSequence(300,60)
+        assertFalse(taps.tap(1000,10f,10f))
+        assertFalse(taps.tap(1150,10f,10f))
+        assertFalse(taps.tap(1600,10f,10f))
+        assertFalse(taps.tap(1700,200f,10f))
+        assertFalse(taps.tap(1800,202f,10f))
+        assertTrue(taps.tap(1950,204f,10f))
+        assertFalse(taps.tap(2100,204f,10f))
+        taps.reset()
+        assertFalse(taps.tap(2200,204f,10f))
+        assertFalse(taps.tap(2300,204f,10f))
+    }
+    @Test fun speedSteps(){
+        assertEquals(speeds.sorted().distinct(),speeds)
+        assertTrue(speeds.containsAll(listOf(0.25,1.0,1.25,1.75,2.5,4.0,16.0)))
+    }
 }

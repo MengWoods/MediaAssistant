@@ -1,6 +1,7 @@
 package com.mediaassistant.app
 
 import android.util.Xml
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -20,7 +21,8 @@ private val channelId=Regex("UC[A-Za-z0-9_-]{22}")
 private data class Upload(val id:String,val title:String,val date:String,val channel:String)
 
 fun MainActivity.subscribe(tab:Tab){
-    val pageUrl=tab.url
+    val pageUrl=tab.web.url ?: tab.url
+    if(!youtubeUrl(pageUrl))return
     val direct=android.net.Uri.parse(pageUrl).pathSegments
     fun save(id:String){
         if(!channelId.matches(id)){
@@ -32,37 +34,46 @@ fun MainActivity.subscribe(tab:Tab){
             note(t("150 channel limit reached","已达到 150 个频道上限"))
             return
         }
+        note(if(id in existing)t("Already in Library","已在收藏中") else t("Channel saved to Library","频道已添加到收藏"))
         record("channels",id)
         section="channels";page=3
     }
     if(direct.firstOrNull()=="channel"){save(direct.getOrNull(1).orEmpty());return}
-    tab.web.evaluateJavascript("""(()=>{
-      const owner=document.querySelector('ytm-slim-owner-renderer a[href*="/channel/"],#owner a[href*="/channel/"]')
-      const data=document.querySelector('#movie_player')?.getVideoData?.()
-      if(location.pathname==='/watch'){
-        if(data?.video_id===new URL(location.href).searchParams.get('v') && data?.channel_id)return data.channel_id
-        if(owner)return owner.href.split('/channel/')[1].split('/')[0]
-      }
-      if(location.pathname.startsWith('/@')){
-        const metadata=window.ytInitialData?.metadata?.channelMetadataRenderer
-        if(metadata?.vanityChannelUrl?.split('/').pop()===location.pathname.split('/')[1])return metadata.externalId
-      }
-      return document.querySelector('meta[itemprop="channelId"]')?.content ||
-        document.querySelector('link[rel="alternate"][type="application/rss+xml"]')?.href.split('channel_id=')[1] || ''
-    })()"""){raw->
-        if(tab.url==pageUrl && current==tab)save(runCatching{JSONTokener(raw).nextValue() as String}.getOrDefault(""))
+    val path=channelPath(pageUrl)
+    fun samePage()=current==tab && !tab.dead && tab.web.url==pageUrl
+    tab.web.evaluateJavascript(assets.open("channel.js").bufferedReader().use{it.readText()}){raw->
+        if(!samePage())return@evaluateJavascript
+        val id=runCatching{JSONTokener(raw).nextValue() as String}.getOrDefault("")
+        if(channelId.matches(id) || path==null)save(id)
+        else lifecycleScope.launch{
+            note(t("Looking up channel…","正在查询频道…"))
+            val resolved=withContext(Dispatchers.IO){
+                runCatching{
+                    val html=publicPage(path)
+                    val data=JSONTokener(html.substringAfter("var ytInitialData = ","")).nextValue() as org.json.JSONObject
+                    data.getJSONObject("metadata").getJSONObject("channelMetadataRenderer").getString("externalId")
+                }.getOrNull()
+            }
+            if(samePage()){
+                if(resolved!=null && channelId.matches(resolved))save(resolved)
+                else note(t("Channel lookup failed. Reload and retry.","无法识别频道，请刷新后重试。"))
+            }
+        }
     }
 }
 
 private fun fetchChannel(id:String):Pair<String,String>{
     require(channelId.matches(id))
-    return runCatching{fetchFeed(id)}.getOrElse{
-        val conn=URL("https://www.youtube.com/channel/$id/videos").openConnection() as HttpURLConnection
+    return runCatching{fetchFeed(id)}.getOrElse{channelPage(id,publicPage("channel/$id/videos"))}
+}
+
+private fun publicPage(path:String):String{
+        val conn=URL("https://www.youtube.com/$path").openConnection() as HttpURLConnection
         conn.connectTimeout=6000;conn.readTimeout=10000;conn.instanceFollowRedirects=false
         conn.setRequestProperty("User-Agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36")
         try{
             check(conn.responseCode==200)
-            val html=conn.inputStream.bufferedReader().use{reader->
+            return conn.inputStream.bufferedReader().use{reader->
                 val chunk=CharArray(8192)
                 buildString{
                     while(length<4*1024*1024){
@@ -72,9 +83,7 @@ private fun fetchChannel(id:String):Pair<String,String>{
                     }
                 }
             }
-            channelPage(id,html)
         }finally{conn.disconnect()}
-    }
 }
 
 private fun fetchFeed(id:String):Pair<String,String>{

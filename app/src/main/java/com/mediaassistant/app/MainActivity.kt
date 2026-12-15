@@ -11,30 +11,48 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     var mini by mutableStateOf(false)
-    fun picture(){
-        val tab=current ?: return
+    val webPage get()=page==1 || page==6
+    val playingTab get()=current?.takeIf{it.playing && !it.dead} ?: tabs.firstOrNull{!it.dead && it.playing}
+    private var pipTab by mutableStateOf<Tab?>(null)
+    private fun pictureParams(tab:Tab?,auto:Boolean):android.app.PictureInPictureParams{
+        val builder=android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(android.util.Rational(16,9))
+        val bounds=android.graphics.Rect()
+        if(tab!=null && tab==current && (full ?: tab.web).getGlobalVisibleRect(bounds)){
+            builder.setSourceRectHint(bounds)
+        }
+        if(Build.VERSION.SDK_INT>=31)builder.setAutoEnterEnabled(auto)
+        return builder.build()
+    }
+    fun picture(target:Tab?=current){
+        val tab=target ?: return
         if(tab.dead || isInPictureInPictureMode)return
-        val params=android.app.PictureInPictureParams.Builder()
-            .setAspectRatio(android.util.Rational(16,9)).build()
-        if(!runCatching{enterPictureInPictureMode(params)}.getOrDefault(false))
+        val params=pictureParams(tab,false)
+        pipTab=tab
+        if(!runCatching{enterPictureInPictureMode(params)}.getOrDefault(false)){
+            pipTab=null
             note(t("Picture-in-picture unavailable","画中画不可用，请检查系统权限"))
+        }
     }
     override fun onUserLeaveHint(){
         super.onUserLeaveHint()
-        if(Build.VERSION.SDK_INT<31 && page==1 && current?.playing==true && !on("noPip") && Shade.mode!="black") picture()
+        if(Build.VERSION.SDK_INT<31 && playingTab!=null && !on("noPip") && Shade.mode!="black") picture(playingTab)
     }
     override fun onPictureInPictureModeChanged(active:Boolean,c:android.content.res.Configuration){
         super.onPictureInPictureModeChanged(active,c)
+        if(active && pipTab==null)pipTab=playingTab ?: current
         mini=active
-        current?.takeUnless{it.dead}?.web?.evaluateJavascript("window.ma?.compact($active)",null)
+        pipTab?.takeUnless{it.dead}?.web?.evaluateJavascript("window.ma?.compact($active)",null)
+        if(!active)pipTab=null
     }
     val tabs=mutableStateListOf<Tab>()
-    var current by mutableStateOf<Tab?>(null)
+    val current get()=tabs.firstOrNull{it.destination==page}
     var source by mutableStateOf("")
     var section by mutableStateOf("stars")
     var full by mutableStateOf<android.view.View?>(null)
@@ -43,8 +61,8 @@ class MainActivity : ComponentActivity() {
         full=null
         val old=callback;callback=null;old?.onCustomViewHidden()
     }
-    override fun dispatchKeyEvent(event:android.view.KeyEvent):Boolean{
-        if(page==1 && event.action==android.view.KeyEvent.ACTION_DOWN && event.isAltPressed){
+    override fun onKeyDown(keyCode:Int,event:android.view.KeyEvent):Boolean{
+        if(webPage && event.action==android.view.KeyEvent.ACTION_DOWN && event.isAltPressed){
             val tab=current
             if(tab!=null && !tab.dead){
                 val key=event.keyCode
@@ -59,11 +77,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode,event)
     }
     fun clearLocal(){
         tabs.forEach{if(!it.dead)it.web.clearCache(true);it.close()}
-        tabs.clear();current=null;source=""
+        tabs.clear();source=""
         val retained=entries("stars").toSet()+Playback.instance?.queue.orEmpty()
         contentResolver.persistedUriPermissions.filterNot{it.uri.toString() in retained}.forEach{
             runCatching{contentResolver.releasePersistableUriPermission(it.uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}
@@ -84,7 +102,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             when {
                 !android.provider.Settings.canDrawOverlays(this)->startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:$packageName")))
-                Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0->{
+                Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED->{
                     if(on("asked")&&!shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")){
                         startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
                     }else{
@@ -128,13 +146,18 @@ class MainActivity : ComponentActivity() {
         if(!prefs.contains("controlsV2")){
             val edit=prefs.edit().putBoolean("controlsV2",true).putString("single","0").putString("hide","0")
             for(k in listOf("filter","skip","accel"))if(!prefs.contains(k))edit.putString(k,"1")
-            if(!prefs.contains("adRate"))edit.putString("adRate","4")
+            edit.apply()
+        }
+        if(!prefs.contains("rateV3")){
+            val edit=prefs.edit().putBoolean("rateV3",true)
+            if(get("adRate") in listOf("","4"))edit.putString("adRate","16")
             edit.apply()
         }
         domains=blockedDomains+entries("hosts")
         enableEdgeToEdge()
-        page=state?.getInt("page")?.takeIf{it in 0..5}
-            ?: get("start").toIntOrNull()?.takeIf{it in 0..4} ?: 0
+        page=state?.getInt("page")?.takeIf{it in 0..6}
+            ?: get("start").toIntOrNull()?.takeIf{it in destinations || it==2} ?: 0
+        selectPage(page)
         setContent {
             val teal=Color(0xFF006B60)
             val black=on("oled")
@@ -144,28 +167,32 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onSaveInstanceState(out:Bundle){ out.putInt("page",page); super.onSaveInstanceState(out) }
-    fun names()=listOf(t("Home","主页"),t("Browser","浏览器"),t("Player","播放"),t("Library","收藏"),t("Settings","设置"),t("Diagnostics","诊断"))
+    val destinations=listOf(0,1,6,3,4)
+    fun names()=listOf(t("Home","主页"),"YouTube",t("Local & direct media","本地文件与媒体直链"),t("Library","收藏"),t("Settings","设置"),t("Diagnostics","诊断"),"YT Music")
+    fun selectPage(destination:Int){
+        page=destination
+        if(webPage && current==null)newTab()
+    }
     @Composable fun Shell(){
-        LaunchedEffect(current,page){
-            val tab=current ?: return@LaunchedEffect
-            if(page==1)while(!tab.dead){
-                if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
-                    kotlinx.coroutines.delay(750)
-                    continue
+        for(tab in tabs)key(tab){
+            LaunchedEffect(tab){
+                while(!tab.dead){
+                    if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
+                        tab.web.evaluateJavascript("Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended&&!v.muted)"){
+                            tab.playing=it=="true"
+                        }
+                    }
+                    kotlinx.coroutines.delay(500)
                 }
-                tab.web.evaluateJavascript("Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended)"){
-                    tab.playing=it=="true"
-                }
-                kotlinx.coroutines.delay(750)
             }
         }
         val dark=Shade.mode=="black"
-        val autoPip=page==1 && current?.playing==true && current?.dead==false && !on("noPip") && !dark
-        LaunchedEffect(autoPip){
+        val autoPip=playingTab!=null && !on("noPip") && !dark
+        LaunchedEffect(autoPip,mini,playingTab,current,full){
+            if(mini)return@LaunchedEffect
             if(Build.VERSION.SDK_INT>=31 && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)){
                 runCatching{
-                    setPictureInPictureParams(android.app.PictureInPictureParams.Builder()
-                        .setAspectRatio(android.util.Rational(16,9)).setAutoEnterEnabled(autoPip).build())
+                    setPictureInPictureParams(pictureParams(playingTab,autoPip))
                 }
             }
         }
@@ -178,18 +205,25 @@ class MainActivity : ComponentActivity() {
             }else bars.show(types)
         }
         val names=names()
-        full?.let{v->BackHandler{exitFull()};androidx.compose.ui.viewinterop.AndroidView({v},Modifier.fillMaxSize());return}
         BackHandler(page!=0){page=0}
         Scaffold(bottomBar={
-            if(!mini)NavigationBar {
-                names.take(5).forEachIndexed { i,s ->
-                    NavigationBarItem(page==i,{page=i},icon={Text(listOf("⌂","◎","▶","★","⚙")[i],style=MaterialTheme.typography.titleLarge)},label={Text(s,maxLines=1)})
+            if(!mini && full==null)NavigationBar {
+                destinations.forEachIndexed { index,i ->
+                    val s=names[i]
+                    NavigationBarItem(page==i,{selectPage(i)},icon={Text(listOf("⌂","▶","♫","★","⚙")[index],style=MaterialTheme.typography.titleLarge)},label={Text(s,maxLines=1)})
                 }
             }
         }) { pad ->
-            Box(Modifier.padding(if(mini)PaddingValues(0.dp) else pad).fillMaxSize().imePadding(),contentAlignment=Alignment.TopCenter){
-                key(page){
-                    if(page==1) Browser() else if(page==3)Library() else
+            Box(Modifier.padding(if(mini || full!=null)PaddingValues(0.dp) else pad).fillMaxSize().imePadding(),contentAlignment=Alignment.TopCenter){
+                // Keep the AndroidView attached across navigation, fullscreen and PiP.
+                val visible=if(mini)pipTab else current
+                for(tab in tabs)key(tab){
+                    Browser(tab,tab==visible && full==null)
+                }
+                if(!webPage && !mini)Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                    .pointerInput(Unit){awaitPointerEventScope{while(true)awaitPointerEvent() }},contentAlignment=Alignment.TopCenter){
+                  key(page){
+                    if(page==3)Library() else
                     Column(Modifier.widthIn(max=760.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text(if(page==0) "Media Assistant" else names[page],style=MaterialTheme.typography.headlineMedium)
                         when(page){
@@ -199,6 +233,11 @@ class MainActivity : ComponentActivity() {
                             5->SelectionContainerReport()
                         }
                     }
+                  }
+                }
+                full?.let{v->
+                    BackHandler{exitFull()}
+                    androidx.compose.ui.viewinterop.AndroidView({v},Modifier.fillMaxSize().zIndex(2f))
                 }
             }
         }
@@ -212,9 +251,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         Summary()
-        if(!on("hideSites"))Tools{TextButton({browse("https://m.youtube.com")}){Text("YouTube")};TextButton({browse("https://music.youtube.com")}){Text("YouTube Music")};TextButton({browse("https://www.bilibili.com")}){Text("Bilibili")}}
         TextButton({section="plays";page=3}){Text(t("Playback history","播放历史"))}
-        names().drop(1).forEachIndexed { i,s -> OutlinedButton({page=i+1},Modifier.fillMaxWidth()){Text(s)} }
+        destinations.drop(1).forEach { i -> OutlinedButton({selectPage(i)},Modifier.fillMaxWidth()){Text(names()[i])} }
     }
     @Composable fun Toggle(label:String,key:String){
         Row(Modifier.fillMaxWidth().clickable{put(key,if(on(key))"0" else "1")},verticalAlignment=Alignment.CenterVertically){
@@ -225,13 +263,13 @@ class MainActivity : ComponentActivity() {
     @Composable fun Heading(s:String)=Text(s,style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
     @Composable fun Options(){
         TextButton({put("lang",t("zh","en"))}){Text("English / 简体中文")}
+        OutlinedButton({page=2}){Text(names()[2])}
         Heading(t("Appearance","外观"))
         Row { listOf(t("Light","浅色"),t("Dark","深色"),"AMOLED").forEachIndexed{i,s->
             TextButton({put("light",if(i==0)"1" else "0");put("oled",if(i==2)"1" else "0")}){Text(s)}
         } }
         Heading(t("Browser and privacy","浏览器和隐私"))
         Toggle(t("Disable automatic web picture-in-picture","关闭网页自动画中画"),"noPip")
-        Toggle(t("Hide website shortcuts","隐藏网站快捷方式"),"hideSites")
         Toggle(t("Disable JavaScript","禁用 JavaScript"),"noJS")
         LaunchedEffect(on("noJS")){tabs.filterNot{it.dead}.forEach{it.web.settings.javaScriptEnabled=!on("noJS")}}
         Toggle(t("Stop recording history (cookies remain)","不记录历史（保留 Cookie）"),"noLog")
@@ -241,7 +279,7 @@ class MainActivity : ComponentActivity() {
         Toggle(t("Click visible skip buttons","点击可见跳过按钮"),"skip")
         Toggle(t("Mute detected ads","静音已识别广告"),"mute")
         Toggle(t("Accelerate detected ads","加速已识别广告"),"accel")
-        Tools{ listOf("2","4","8","16").forEach{r->FilterChip(get("adRate","2")==r,{put("adRate",r)},{Text("$r×")})} }
+        Tools{ listOf("2","4","8","16").forEach{r->FilterChip(get("adRate","16")==r,{put("adRate",r)},{Text("$r×")})} }
         Text(t("Reload tabs to apply. Detection limited to compatible YouTube layouts. Reset disables rules for this site.","刷新生效。仅识别部分 YouTube 布局。重置会停用该网站规则。"))
         Heading(t("Black screen & floating controls","黑屏和悬浮控制"))
         Toggle(t("Dim overlay window","降低亮度"),"dim")
@@ -250,7 +288,8 @@ class MainActivity : ComponentActivity() {
         Toggle(t("Translucent controls","半透明"),"fade")
         Toggle(t("Dismiss bubble after 1 minute","一分钟后关闭悬浮窗"),"hide")
         Heading(t("Start page","启动页面"))
-        Row(Modifier.horizontalScroll(rememberScrollState())){names().take(5).forEachIndexed{i,s->
+        Row(Modifier.horizontalScroll(rememberScrollState())){destinations.forEach{i->
+            val s=names()[i]
             FilterChip(get("start","0")=="$i",{put("start","$i")},{Text(s)})
         }}
         Modes();Documents()
@@ -259,7 +298,7 @@ class MainActivity : ComponentActivity() {
     @Composable fun SelectionContainerReport(){
         revision
         val stage by Playback.stage.collectAsState()
-        val report="""Media Assistant 1.1.2 • Android ${Build.VERSION.RELEASE}
+        val report="""Media Assistant 1.2.0 • Android ${Build.VERSION.RELEASE}
 WebView ${runCatching{android.webkit.WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "—"}
 Tabs ${tabs.size} • JS ${!on("noJS")}
 HTML 0.25–4× • 8/16× experimental

@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun channelRouting(){
+        assertEquals("@creator",channelPath("https://m.youtube.com/@creator/videos?sort=dd"))
+        assertEquals("user/name",channelPath("https://www.youtube.com/user/name"))
+        assertNull(channelPath("https://youtube.com.example.org/@creator"))
+        assertNull(channelPath("https://www.youtube.com/watch?v=abc"))
+        assertTrue(portable("start","6"))
+    }
     @Test fun httpsOnly(){
         listOf("javascript:alert(1)","content://a","file:///tmp/x","http://example.org","https://u:p@a.org","intent://a","https://example.org\\@bad.com").forEach{assertNull(address(it))}
         assertEquals("https://example.org/a",address("example.org/a"))

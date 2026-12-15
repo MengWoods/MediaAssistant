@@ -31,7 +31,7 @@ fun nextIndex(index:Int,size:Int,step:Int)=Math.floorMod(index+step,size)
 
 val flagKeys="light oled hideSites noJS noLog filter skip mute accel dim single large fade hide noPip audio".split(" ")
 fun portable(key:String,value:String)=when(key){
-    "start"->value in listOf("0","1","2","3","4")
+    "start"->value in listOf("0","1","2","3","4","6")
     "adRate"->value in listOf("2","4","8","16")
     "lang"->value in listOf("zh","en")
     "mode"->value in listOf("web","external","player")
@@ -58,5 +58,17 @@ class TapSequence(private val timeout:Long,private val radius:Int){
         if(++count<3)return false
         reset()
         return true
+    }
+}
+fun youtubeUrl(url:String)=host(url) in setOf("youtube.com","m.youtube.com","www.youtube.com","music.youtube.com","consent.youtube.com","youtu.be")
+
+fun channelPath(url:String):String? {
+    if(!youtubeUrl(url))return null
+    val parts=URI(url).rawPath.trim('/').split('/')
+    val first=parts.first()
+    return when{
+        first.startsWith("@") && first.length>1 -> first
+        first in setOf("c","user") && parts.size>1 && parts[1] !in listOf("",".","..")->"$first/${parts[1]}"
+        else->null
     }
 }

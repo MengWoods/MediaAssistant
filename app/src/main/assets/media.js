@@ -11,7 +11,7 @@ if(youtube){
  document.head?.appendChild(style)
 }
 const media=()=>[...document.querySelectorAll('video,audio')]
-let preferred,config={},timer
+let compactMode=false,preferred,config={},timer
 const saved=new Map(),seen=new WeakSet(),clicked=new WeakSet(),failed=new WeakSet()
 function apply(m,s){try{if(s!=null)m.playbackRate=s}catch{}}
 function restore(m){
@@ -24,11 +24,16 @@ function restore(m){
 }
 function scan(){
  const all=media()
+ if(compactMode){
+  const next=all.find(v=>v.tagName==='VIDEO'&&!v.paused&&!v.ended)
+  if(next&&!next.hasAttribute('data-ma-playing'))window.ma.compact(true)
+ }
  for(const m of saved.keys())if(!all.includes(m))restore(m)
  for(const m of all){
   if(!seen.has(m)){
    seen.add(m)
    apply(m,preferred)
+   m.addEventListener('playing',()=>{if(compactMode)scan()})
    m.addEventListener('loadedmetadata',()=>{failed.delete(m);restore(m);apply(m,preferred);scan()})
    for(const event of ['error','ended','emptied'])m.addEventListener(event,()=>{failed.add(m);restore(m)})
   }
@@ -74,10 +79,11 @@ window.ma={
  speed(s){preferred=s;media().forEach(m=>{apply(m,s);const old=saved.get(m);if(old)old.applied=null})},
  reset(){this.install(1);this.speed(1)},
  compact(active){
+  compactMode=active
   document.getElementById('maPip')?.remove()
   document.querySelectorAll('[data-ma-playing]').forEach(v=>v.removeAttribute('data-ma-playing'))
   if(!active)return
-  const video=media().find(v=>v.tagName==='VIDEO'&&!v.paused)||document.querySelector('video')
+  const video=media().find(v=>v.tagName==='VIDEO'&&!v.paused&&!v.ended)||document.querySelector('video')
   if(!video)return
   video.setAttribute('data-ma-playing','')
   const style=document.createElement('style')

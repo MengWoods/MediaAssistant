@@ -39,3 +39,41 @@ class StartupTest {
         }
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34])
+class ServiceTabsTest {
+    @get:org.junit.Rule val ui=androidx.compose.ui.test.junit4.createAndroidComposeRule<MainActivity>()
+
+    @Test fun serviceTabsStayAttached(){
+        val a=ui.activity
+        fun go(page:Int){
+            ui.runOnIdle{a.selectPage(page)}
+            ui.waitForIdle()
+        }
+        assertEquals("16",a.get("adRate"))
+        go(1)
+        val tab=a.current!!
+        val youtube=tab.web
+        assertTrue(youtube.isAttachedToWindow)
+        assertEquals("https://m.youtube.com/",youtube.url)
+        go(6)
+        assertTrue(a.current!!.web.isAttachedToWindow)
+        assertEquals("https://music.youtube.com/",a.current!!.web.url)
+        go(0)
+        assertTrue(youtube.isAttachedToWindow)
+        ui.runOnIdle{
+            tab.playing=true
+            a.onPictureInPictureModeChanged(true,a.resources.configuration)
+        }
+        ui.runOnIdle{
+            assertTrue(a.mini)
+            assertTrue(youtube.isAttachedToWindow)
+            a.onPictureInPictureModeChanged(false,a.resources.configuration)
+        }
+        ui.runOnIdle{assertEquals(0,a.page)}
+
+        go(1)
+        assertSame(youtube,a.current!!.web)
+    }
+}

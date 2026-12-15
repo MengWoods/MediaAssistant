@@ -30,6 +30,7 @@ fun Context.showShade(action:String)=runCatching {
 }.isSuccess
 
 class ShadeTile:TileService(){
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated") // Intent overload only below API 34
     override fun onClick(){
         if(isLocked) return
         if(Shade.mode=="black") showShade("restore")
@@ -172,8 +173,8 @@ class Shade:Service(){
             item("Ⅱ","Play or pause"){
                 for(a in 0..1)audio.dispatchMediaKeyEvent(KeyEvent(a,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
             }
-            item("−","Quieter"){audio.adjustStreamVolume(3,-1,1)}
-            item("+","Louder"){audio.adjustStreamVolume(3,1,1)}
+            item("−","Quieter"){audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_LOWER,AudioManager.FLAG_SHOW_UI)}
+            item("+","Louder"){audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,AudioManager.FLAG_SHOW_UI)}
             item("⌂","Home"){panel(false);startActivity(homeIntent())}
             item("×","Close"){stopSelf()}
             handler.postDelayed({runCatching{panel(false)}.onFailure{stopSelf()}},8000)

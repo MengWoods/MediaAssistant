@@ -9,11 +9,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.text.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.text.input.*
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -26,9 +26,8 @@ fun MainActivity.external(url:String){
     runCatching{ startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
         .onFailure{fail(t("No compatible app","没有可用应用"))}
 }
-class Tab(val a:MainActivity){
+class Tab(val a:MainActivity,val destination:Int){
     var url by mutableStateOf("")
-    var input by mutableStateOf("")
     var status by mutableStateOf("")
     var download by mutableStateOf("")
     var dead by mutableStateOf(false)
@@ -57,7 +56,13 @@ class Tab(val a:MainActivity){
             override fun onHideCustomView(){a.exitFull()}
         }
         web.webViewClient=object:WebViewClient(){
-            override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=host(r.url.toString()).isEmpty()
+            override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest):Boolean{
+                val link=r.url.toString()
+                if(host(link).isEmpty())return true
+                if(!r.isForMainFrame || youtubeUrl(link) || host(link) in setOf("accounts.google.com","consent.google.com"))return false
+                if(r.hasGesture() && a.current==this@Tab)a.external(link)
+                return true
+            }
             override fun shouldInterceptRequest(v:WebView,r:WebResourceRequest):WebResourceResponse?{
                 val top=site
                 if(!r.isForMainFrame && a.prefs.getString("filter","")=="1" && a.prefs.getString("allow:$top","")!="1" && blocked(top,host(r.url.toString()),domains)){
@@ -68,16 +73,16 @@ class Tab(val a:MainActivity){
             }
             override fun onPageStarted(v:WebView,u:String,b:android.graphics.Bitmap?){
                 if(host(u)==""){v.stopLoading();return}
-                playing=false;site=host(u);url=u;input=u;status="…"
+                playing=false;site=host(u);url=u;status="…"
             }
             override fun doUpdateVisitedHistory(v:WebView,u:String,reload:Boolean){
                 if(host(u)!=""){
-                    url=u;input=u
+                    url=u
                     if(!a.on("noLog"))a.record("history",safeHistory(u))
                 }
             }
             override fun onPageFinished(v:WebView,u:String){
-                if(host(u)!=""&&v.url==u){url=u;input=u;install()}
+                if(host(u)!=""&&v.url==u){url=u;install()}
             }
             override fun onReceivedError(v:WebView,r:WebResourceRequest,e:WebResourceError){
                 if(r.isForMainFrame){status=a.t("Load failed • try external","加载失败，请外部打开");a.error=status}
@@ -91,7 +96,7 @@ class Tab(val a:MainActivity){
         if(dead||!web.settings.javaScriptEnabled){status="JS off";return}
         val speed=a.get("speed:"+host(url)).toDoubleOrNull()?.takeIf{it in speeds}
         val active=!a.on("allow:"+host(url))
-        val rate=if(active && a.on("accel"))a.get("adRate").toIntOrNull()?.takeIf{it in listOf(2,4,8,16)}?:2 else 0
+        val rate=if(active && a.on("accel"))a.get("adRate").toIntOrNull()?.takeIf{it in listOf(2,4,8,16)}?:16 else 0
         val cfg="{rate:$rate,mute:${active && a.on("mute")},skip:${active && a.on("skip")},filter:${active && a.on("filter")}}"
         web.evaluateJavascript(script+"\n;window.ma.install(${speed ?: "null"},$cfg)"){report()}
     }
@@ -111,41 +116,32 @@ class Tab(val a:MainActivity){
     }
     fun close(){(web.parent as? ViewGroup)?.removeView(web);web.destroy()}
 }
-fun MainActivity.newTab(url:String=""){
-    if(tabs.size>=6){note(t("Six tabs maximum","最多六个标签页"));return}
-    runCatching{Tab(this)}.onSuccess{tabs.add(it);current=it;it.load(url)}
-        .onFailure{fail(t("WebView unavailable","WebView 不可用"));external(url)}
+fun MainActivity.newTab(url:String=if(page==6)"https://music.youtube.com/" else "https://m.youtube.com/"){
+    if(current!=null)return
+    runCatching{Tab(this,page)}.onSuccess{tabs.add(it);it.load(url)}
+        .onFailure{page=0;fail(t("WebView unavailable","WebView 不可用"));external(url)}
 }
 fun MainActivity.browse(url:String){
-    page=1
+    if(url.isNotEmpty() && !youtubeUrl(url)){external(url);return}
+    page=if(host(url)=="music.youtube.com")6 else 1
     val tab=current
-    if(tab==null||tab.dead)newTab(url) else tab.load(url)
+    if(tab?.dead==true){tabs.remove(tab);tab.close()}
+    if(current==null)newTab(url.ifBlank{"https://m.youtube.com/"}) else current?.load(url)
 }
 @Composable fun Tools(content:@Composable RowScope.()->Unit)=Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,content=content)
-@Composable fun MainActivity.Browser(){
-    val tab=current
-    LaunchedEffect(tab){ if(tab==null)newTab() }
-    if(tab==null)return
-    fun close(){
-        tabs.remove(tab);current=tabs.lastOrNull();tab.close()
-        if(current==null)page=0
-    }
+@Composable fun MainActivity.Browser(tab:Tab,visible:Boolean){
     if(tab.dead){
-        Button({val u=tab.url;close();browse(u)}){Text(t("Reopen tab","重新打开"))}
+        if(visible)Button({browse(tab.url)}){Text(t("Reopen tab","重新打开"))}
         return
     }
     val w=tab.web
-    DisposableEffect(tab){
-        w.onResume()
-        onDispose{if(!tab.dead && tab in tabs && tab!=current)w.onPause()}
-    }
-    val youtube=host(tab.url) in setOf("www.youtube.com","m.youtube.com","youtube.com","music.youtube.com")
-    var expanded by remember(tab,youtube){mutableStateOf(!youtube)}
+    val youtube=youtubeUrl(tab.url)
+    var expanded by remember(tab){mutableStateOf(false)}
     var speedBar by remember(tab){mutableStateOf(false)}
-    fun submit(){address(tab.input)?.let{tab.load(it)}?:note(t("Enter HTTPS URL or search","请输入 HTTPS 网址或搜索"))}
-    BackHandler{if(w.canGoBack())w.goBack() else page=0}
-    Column(Modifier.fillMaxSize()){
-        if(!mini){
+    BackHandler(visible && !mini){if(w.canGoBack())w.goBack() else page=0}
+    val layer=if(visible)Modifier.zIndex(1f) else Modifier.alpha(0f).clearAndSetSemantics{}
+    Column(layer.fillMaxSize()){
+        if(visible && !mini){
             Tools{
                 TextButton({expanded=!expanded}){Text(if(expanded)"⌃" else "☰")}
                 TextButton({speedBar=!speedBar;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
@@ -164,20 +160,13 @@ fun MainActivity.browse(url:String){
                 }
             }
             if(expanded){
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    OutlinedTextField(tab.input,{tab.input=it},Modifier.weight(1f),singleLine=true,placeholder={Text(t("Search or enter HTTPS URL","搜索或输入网址"))},
-                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),keyboardActions=KeyboardActions(onGo={submit()}))
-                    TextButton({submit()}){Text(t("Go","访问"))}
-                }
                 Tools{
                     TextButton({if(w.canGoBack())w.goBack()}){Text("←")}
                     TextButton({if(w.canGoForward())w.goForward()}){Text("→")}
                     TextButton({w.reload()}){Text("↻")}
                     TextButton({record("stars",tab.url)}){Text(if(tab.url in entries("stars"))"★" else "☆")}
-                    TextButton({newTab()}){Text("+")}
-                    tabs.forEachIndexed{i,v->FilterChip(v==tab,{current=v},{Text("${i+1} ${host(v.url).take(16)}")})}
-                    TextButton({close()}){Text("×")}
-                    TextButton({source=tab.url;page=2}){Text(t("Direct media","媒体直链"))}
+                    TextButton({w.loadUrl(if(page==6)"https://music.youtube.com/" else "https://m.youtube.com/")}){Text("⌂")}
+                    TextButton({tabs.remove(tab);tab.close();page=0}){Text("×")}
                     TextButton({external(tab.url)}){Text(t("External","外部打开"))}
                     TextButton({tab.toggleLayout()}){Text(if(tab.desktop)t("Mobile","手机") else t("Desktop","桌面"))}
                 }
@@ -194,15 +183,10 @@ fun MainActivity.browse(url:String){
                     }){Text(t("Reset","重置"))}
                 }
             }
-            if(tab.url==""){
-                listOf("https://m.youtube.com","https://music.youtube.com","https://www.bilibili.com").forEach{u->
-                    TextButton({tab.load(u)}){Text(host(u))}
-                }
-            }
         }
         key(tab){AndroidView({(w.parent as? ViewGroup)?.removeView(w);w},Modifier.fillMaxWidth().weight(1f))}
     }
-    if(tab.download!="")AlertDialog(onDismissRequest={tab.download=""},title={Text(t("Public download","公开下载"))},text={Text(host(tab.download))},confirmButton={
+    if(visible && !mini && tab.download!="")AlertDialog(onDismissRequest={tab.download=""},title={Text(t("Public download","公开下载"))},text={Text(host(tab.download))},confirmButton={
         TextButton({
             runCatching{
                 getSystemService(DownloadManager::class.java).enqueue(DownloadManager.Request(Uri.parse(tab.download)).setNotificationVisibility(1))

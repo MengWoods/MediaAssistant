@@ -5,7 +5,7 @@ global.location={hostname:'m.youtube.com'}
 global.MutationObserver=class{observe(){} disconnect(){}}
 const styles=[]
 function video(paused){
- return {tagName:'VIDEO',paused,addEventListener(){},
+ return {tagName:'VIDEO',paused,addEventListener(k,f){if(k==='playing')this.playing=f},hasAttribute(k){return k in this},
   setAttribute(k){this[k]=true},removeAttribute(k){delete this[k]}}
 }
 const videos=[video(true),video(false)]
@@ -23,7 +23,13 @@ ma.compact(true)
 assert(!videos[0]['data-ma-playing'])
 assert(videos[1]['data-ma-playing'])
 assert(document.getElementById('maPip'))
+videos[1].paused=true
+videos[0].paused=false
+videos[0].playing()
+assert(videos[0]['data-ma-playing'])
+assert(!videos[1]['data-ma-playing'])
 ma.compact(false)
+assert(!videos[0]['data-ma-playing'])
 assert(!videos[1]['data-ma-playing'])
 assert(!document.getElementById('maPip'))
 ma.reset()

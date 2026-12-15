@@ -68,13 +68,22 @@ class SmokeTest {
     }
     @Test fun browserNavigation(){
         ActivityScenario.launch(MainActivity::class.java).use{scenario->
+            lateinit var video:android.webkit.WebView
+            val inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
             scenario.onActivity{
-                it.browse("")
-                Assert.assertEquals(1,it.page)
-                Assert.assertNotNull(it.current)
-                Assert.assertFalse(it.current!!.web.settings.allowFileAccess)
-                it.newTab()
-                Assert.assertEquals(2,it.tabs.size)
+                it.selectPage(1)
+                video=it.current!!.web
+                Assert.assertFalse(video.settings.allowFileAccess)
+            }
+            inst.waitForIdleSync()
+            for(page in listOf(6,0,3,4,1)){
+                scenario.onActivity{it.selectPage(page)}
+                inst.waitForIdleSync()
+                scenario.onActivity{
+                    Assert.assertTrue(video.isAttachedToWindow)
+                    Assert.assertEquals(2,it.tabs.size)
+                    if(page==1)Assert.assertSame(video,it.current!!.web)
+                }
             }
         }
     }

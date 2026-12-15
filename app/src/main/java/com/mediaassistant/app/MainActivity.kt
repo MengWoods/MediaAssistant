@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
     var error by mutableStateOf("")
     fun get(key:String, fallback:String=""):String {
         revision
-        return prefs.getString(key,fallback) ?: fallback
+        return try { prefs.getString(key,fallback) ?: fallback } catch (_:ClassCastException) { fallback }
     }
     fun put(key:String,value:String) {
         prefs.edit().putString(key,value).apply()
@@ -133,7 +133,8 @@ class MainActivity : ComponentActivity() {
         }
         domains=blockedDomains+entries("hosts")
         enableEdgeToEdge()
-        page=state?.getInt("page") ?: get("start").toIntOrNull() ?: 0
+        page=state?.getInt("page")?.takeIf{it in 0..5}
+            ?: get("start").toIntOrNull()?.takeIf{it in 0..4} ?: 0
         setContent {
             val teal=Color(0xFF006B60)
             val black=on("oled")
@@ -258,7 +259,7 @@ class MainActivity : ComponentActivity() {
     @Composable fun SelectionContainerReport(){
         revision
         val stage by Playback.stage.collectAsState()
-        val report="""Media Assistant 1.1.1 • Android ${Build.VERSION.RELEASE}
+        val report="""Media Assistant 1.1.2 • Android ${Build.VERSION.RELEASE}
 WebView ${runCatching{android.webkit.WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "—"}
 Tabs ${tabs.size} • JS ${!on("noJS")}
 HTML 0.25–4× • 8/16× experimental

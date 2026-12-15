@@ -118,8 +118,29 @@ class MainActivity : ComponentActivity() {
             }
         }
         Heading(t("Sleep timer • stop playback and close app","睡眠定时 • 停止播放并退出"))
-        Tools{
+        var custom by remember { mutableStateOf(false) }
+        if(custom){
+            var input by remember { mutableStateOf("") }
+            val delayMs=customSleepDelay(input)
+            AlertDialog(
+                onDismissRequest={custom=false},
+                title={Text(t("Sleep timer","睡眠定时"))},
+                text={
+                    OutlinedTextField(input,{input=it},singleLine=true,
+                        label={Text(t("Minutes (1–1440)","分钟（1–1440）"))},
+                        isError=input.isNotEmpty() && delayMs==null,
+                        keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+                },
+                confirmButton={TextButton({
+                    delayMs?.let { scheduleSleep(it); custom=false }
+                },enabled=delayMs!=null){Text(t("Start","开始"))}},
+                dismissButton={TextButton({custom=false}){Text(t("Cancel","取消"))}}
+            )
+        }
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth()){
             for(m in listOf(15,30,60))OutlinedButton({scheduleSleep(m*60_000L)}){Text(t("$m min","${m}分钟"))}
+            TextButton({custom=true}){Text(t("Custom","自定义"))}
         }
         if(deadline>0){
             val left=(deadline-now+59999).coerceAtLeast(0)/60000
@@ -156,7 +177,7 @@ class MainActivity : ComponentActivity() {
         }.onFailure{fail(t("Check system permissions","检查系统权限"))}
     }
     @Composable fun ShadeButtons(){
-        Text(t("Allow overlays and notifications, then tap again. ","请允许悬浮窗和通知后再次点击。")+
+        Text(t("Keep listening with a black overlay. ","黑屏遮住画面，继续听音频。")+
             if(on("single"))t("Tap to exit.","单击退出。") else t("Triple tap to exit.","连续三击退出。"))
         Row(Modifier.horizontalScroll(rememberScrollState())){
             Button({activate("black")}){Text(t("Black screen","黑屏"))}
@@ -290,7 +311,6 @@ class MainActivity : ComponentActivity() {
         Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
             Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(t("Listen in the dark","黑屏聆听"),style=MaterialTheme.typography.headlineSmall)
-                Text(t("Simulated black keeps the display awake. Video decoding and battery use can continue. Other apps may restrict playback.","模拟黑屏保持屏幕唤醒，视频仍可能解码和耗电。其他应用可限制播放。"))
                 ShadeButtons()
             }
         }
@@ -332,7 +352,7 @@ class MainActivity : ComponentActivity() {
         Toggle(t("Dim overlay window","降低亮度"),"dim")
         Toggle(t("Also exit on single tap","单击退出"),"single")
         Toggle(t("Larger controls","大按钮"),"large")
-        Toggle(t("Translucent controls","半透明"),"fade")
+        Toggle(t("Translucent expanded menu","展开菜单半透明"),"fade")
         Toggle(t("Dismiss bubble after 1 minute","一分钟后关闭悬浮窗"),"hide")
         Heading(t("Start page","启动页面"))
         Row(Modifier.horizontalScroll(rememberScrollState())){destinations.forEach{i->

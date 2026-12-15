@@ -131,31 +131,48 @@ class Shade:Service(){
         wm.addView(v,params); view=v; mode="black"
         handler.postDelayed({leave()},2*60*60*1000L)
     }
-    private fun panel(open:Boolean){
+    private fun panel(open:Boolean,docked:Boolean=false){
         clear()
         val desired=((if(p.getString("large","")=="1")60 else 48)*resources.displayMetrics.density).toInt()
-        val side=if(open)minOf(desired,resources.displayMetrics.widthPixels/7) else desired
+        val density=resources.displayMetrics.density
+        val side=if(open)minOf(desired,resources.displayMetrics.widthPixels/7)
+            else ((if(desired>50*density)44 else 34)*density).toInt()
+        val width=if(docked)(18*density).toInt() else side
+        val right=p.getInt("x",0)+side/2 >= resources.displayMetrics.widthPixels/2
         val params=LP(-2,-2,LP.TYPE_APPLICATION_OVERLAY,LP.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
         params.gravity=Gravity.TOP or Gravity.LEFT
-        params.alpha=if(p.getString("fade","")=="1")0.65f else 0.96f
+        params.alpha=if(!open)0.5f else if(p.getString("fade","")=="1")0.65f else 0.96f
         val box=LinearLayout(this)
         box.setBackgroundColor(Color.rgb(0,68,61))
         fun clamp(x:Int,y:Int){
             val screen=resources.displayMetrics
-            params.x=x.coerceIn(0,(screen.widthPixels-side*box.childCount).coerceAtLeast(0))
+            params.x=x.coerceIn(0,(screen.widthPixels-width*box.childCount).coerceAtLeast(0))
             params.y=y.coerceIn(0,(screen.heightPixels-side*2).coerceAtLeast(0))
         }
         fun item(symbol:String,label:String,action:()->Unit):TextView {
             val btn=TextView(this)
-            btn.text=symbol;btn.contentDescription=label;btn.gravity=Gravity.CENTER;btn.textSize=21f
+            btn.text=symbol;btn.contentDescription=label;btn.gravity=Gravity.CENTER;btn.textSize=if(open)21f else 16f
             btn.setTextColor(Color.WHITE)
             btn.setOnClickListener{runCatching{action()}.onFailure{if(mode=="panel")panel(false)}}
-            box.addView(btn,side,side)
+            box.addView(btn,width,side)
             return btn
         }
-        val handle=item(if(open)"‹" else "◉","Menu"){panel(!open)}
+        val symbol=when {
+            open -> "‹"
+            !docked -> "◉"
+            right -> "‹"
+            else -> "›"
+        }
+        val handle=item(symbol,"Menu"){panel(!open)}
+        val idle=Runnable{runCatching{panel(false,true)}.onFailure{stopSelf()}}
+        val dismiss=Runnable{stopSelf()}
+        fun arm(){
+            if(!docked)handler.postDelayed(idle,if(open)8000L else 5000L)
+            if(!open && p.getString("hide","")=="1")handler.postDelayed(dismiss,if(docked)55000L else 60000L)
+        }
+
         var x=0f;var y=0f;var moved=false
-        handle.setOnTouchListener{v,e->
+        val drag=View.OnTouchListener{v,e->
             when(e.actionMasked){
                 MotionEvent.ACTION_DOWN->{x=e.rawX-params.x;y=e.rawY-params.y;moved=false}
                 MotionEvent.ACTION_MOVE->{
@@ -177,9 +194,21 @@ class Shade:Service(){
             item("+","Louder"){audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,AudioManager.FLAG_SHOW_UI)}
             item("⌂","Home"){panel(false);startActivity(homeIntent())}
             item("×","Close"){stopSelf()}
-            handler.postDelayed({runCatching{panel(false)}.onFailure{stopSelf()}},8000)
-        } else if(p.getString("hide","")=="1")handler.postDelayed({stopSelf()},60000)
-        clamp(p.getInt("x",0),p.getInt("y",300))
+        }
+        for(index in 0 until box.childCount){
+            val button=box.getChildAt(index)
+            val touch=if(button===handle && !docked)drag else null
+            button.setOnTouchListener{v,e->
+                when(e.actionMasked){
+                    MotionEvent.ACTION_DOWN->{handler.removeCallbacks(idle);handler.removeCallbacks(dismiss)}
+                    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->arm()
+                }
+                touch?.onTouch(v,e) ?: false
+            }
+        }
+        arm()
+        val initialX=if(!docked)p.getInt("x",0) else if(right)resources.displayMetrics.widthPixels else 0
+        clamp(initialX,p.getInt("y",300))
         wm.addView(box,params);view=box;mode="panel"
     }
     override fun onConfigurationChanged(c:android.content.res.Configuration){

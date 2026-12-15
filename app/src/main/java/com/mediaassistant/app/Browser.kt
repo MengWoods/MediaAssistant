@@ -150,7 +150,6 @@ fun MainActivity.browse(url:String){
                 TextButton({expanded=!expanded}){Text(if(expanded)"⌃" else "☰")}
                 TextButton({speedBar=!speedBar;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
                 TextButton({picture()}){Text(t("PiP","小窗"))}
-                TextButton({section="channels";page=3}){Text(t("Feed","订阅流"))}
             }
             if(speedBar){
                 val index=speeds.indexOf(get("speed:"+host(tab.url)).toDoubleOrNull()?:1.0).coerceAtLeast(0)
@@ -209,10 +208,9 @@ fun MainActivity.browse(url:String){
     var filter by remember{mutableStateOf("")}
     var query by remember{mutableStateOf("")}
     Column(Modifier.fillMaxSize().padding(12.dp)){
-        Tools{ listOf("channels" to t("Subscriptions","订阅"),"stars" to t("Bookmarks","书签"),"history" to t("History","历史"),"plays" to t("Playback","播放历史")).forEach{(key,title)->
+        Tools{ listOf("stars" to t("Bookmarks","书签"),"history" to t("History","历史"),"plays" to t("Playback","播放历史")).forEach{(key,title)->
             FilterChip(section==key,{section=key},{Text(title)})
         }}
-        if(section=="channels"){Subscriptions();return@Column}
         OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text(t("Find","搜索"))})
         if(section=="stars"){
             val folders=entries("stars").map{get("folder:"+it)}.distinct().filter{it!=""}

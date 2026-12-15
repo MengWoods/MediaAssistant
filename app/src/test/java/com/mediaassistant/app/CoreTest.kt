@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun customTimer(){
+        assertEquals(60_000L,customSleepDelay("1"))
+        assertEquals(2_220_000L,customSleepDelay("37"))
+        assertEquals(86_400_000L,customSleepDelay("1440"))
+        for(value in listOf("","0","-1","1.5","1441","99999999999"))assertNull(customSleepDelay(value))
+    }
     @Test fun channelRouting(){
         assertEquals("@creator",channelPath("https://m.youtube.com/@creator/videos?sort=dd"))
         assertEquals("user/name",channelPath("https://www.youtube.com/user/name"))

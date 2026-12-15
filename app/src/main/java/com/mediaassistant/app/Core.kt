@@ -72,3 +72,6 @@ fun channelPath(url:String):String? {
         else->null
     }
 }
+
+internal fun customSleepDelay(input:String):Long? =
+    input.toIntOrNull()?.takeIf { it in 1..1440 }?.times(60_000L)

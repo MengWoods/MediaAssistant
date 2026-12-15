@@ -99,7 +99,7 @@ class Tab(val a:MainActivity,val destination:Int){
         val speed=a.get("speed:"+host(url)).toDoubleOrNull()?.takeIf{it in speeds}
         val active=!a.on("allow:"+host(url))
         val rate=if(active && a.on("accel"))a.get("adRate").toIntOrNull()?.takeIf{it in listOf(2,4,8,16)}?:16 else 0
-        val cfg="{rate:$rate,mute:${active && a.on("mute")},skip:${active && a.on("skip")},filter:${active && a.on("filter")}}"
+        val cfg="{hideShorts:${a.on("hideShorts")},rate:$rate,mute:${active && a.on("mute")},skip:${active && a.on("skip")},filter:${active && a.on("filter")}}"
         web.evaluateJavascript(script+"\n;window.ma.install(${speed ?: "null"},$cfg)"){report()}
     }
     fun rate(value:Double){
@@ -134,23 +134,48 @@ fun MainActivity.browse(url:String){
     if(current==null)newTab(url.ifBlank{"https://m.youtube.com/"}) else current?.load(url)
 }
 @Composable fun Tools(content:@Composable RowScope.()->Unit)=Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,content=content)
-@Composable fun MainActivity.Browser(tab:Tab,visible:Boolean){
+@Composable fun MainActivity.Browser(tab:Tab,visible:Boolean,sideMenus:Boolean){
     if(tab.dead){
         if(visible)Button({browse(tab.url)}){Text(t("Reopen tab","重新打开"))}
         return
     }
     val w=tab.web
+    var landscape by remember(tab){mutableStateOf(false)}
+    if(landscape && current==tab && !mini){
+        DisposableEffect(tab){
+            val previous=requestedOrientation
+            requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            onDispose{requestedOrientation=previous}
+        }
+    }
     var expanded by remember(tab){mutableStateOf(false)}
     var speedBar by remember(tab){mutableStateOf(false)}
     BackHandler(visible && !mini){if(w.canGoBack())w.goBack() else page=0}
     val layer=if(visible)Modifier.zIndex(1f) else Modifier.alpha(0f).clearAndSetSemantics{}
-    Column(layer.fillMaxSize()){
-        if(visible && !mini){
-            Tools{
-                TextButton({expanded=!expanded}){Text(if(expanded)"⌃" else "☰")}
-                TextButton({speedBar=!speedBar;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
-                TextButton({picture()}){Text(t("PiP","小窗"))}
+    val controls:@Composable ()->Unit={
+        TextButton({expanded=!expanded;speedBar=false}){Text(if(expanded)"⌃" else "☰")}
+        TextButton({speedBar=!speedBar;expanded=false;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
+        TextButton({landscape=!landscape}){Text(if(landscape)t("Auto","自动旋转") else t("Landscape","横屏"))}
+        TextButton({picture()}){Text(t("PiP","小窗"))}
+    }
+    BoxWithConstraints(layer.fillMaxSize(),contentAlignment=Alignment.Center){
+        // Narrow the actual viewport so the mobile site measures the same width as the video.
+        val viewport=if(sideMenus) minOf(maxWidth-144.dp,if(on("largeLandscape"))maxWidth else 480.dp) else maxWidth
+        if(sideMenus){
+            Column(Modifier.align(Alignment.CenterStart).width(72.dp).verticalScroll(rememberScrollState()),
+                horizontalAlignment=Alignment.CenterHorizontally){controls()}
+            Column(Modifier.align(Alignment.CenterEnd).width(72.dp).verticalScroll(rememberScrollState()),
+                horizontalAlignment=Alignment.CenterHorizontally){
+                destinations.forEachIndexed{index,destination->
+                    TextButton({selectPage(destination)},Modifier.semantics{contentDescription=names()[destination]}){
+                        Text(listOf("⌂","▶","♫","★","⚙")[index],style=MaterialTheme.typography.titleLarge)
+                    }
+                }
             }
+        }
+        Column(Modifier.width(viewport.coerceAtLeast(1.dp)).fillMaxHeight()){
+        if(visible && !mini){
+            if(!sideMenus)Tools{controls()}
             if(speedBar){
                 val index=speeds.indexOf(get("speed:"+host(tab.url)).toDoubleOrNull()?:1.0).coerceAtLeast(0)
                 Row(verticalAlignment=Alignment.CenterVertically){
@@ -187,6 +212,7 @@ fun MainActivity.browse(url:String){
             }
         }
         key(tab){AndroidView({(w.parent as? ViewGroup)?.removeView(w);w},Modifier.fillMaxWidth().weight(1f))}
+    }
     }
     if(visible && !mini && tab.download!="")AlertDialog(onDismissRequest={tab.download=""},title={Text(t("Public download","公开下载"))},text={Text(host(tab.download))},confirmButton={
         TextButton({

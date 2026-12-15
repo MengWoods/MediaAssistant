@@ -1,16 +1,17 @@
 ;(()=>{
 if(window.ma)return
 const youtube=/^(www\.|m\.)?youtube\.com$/.test(location.hostname)
-if(youtube){
+function hideShorts(){
  const style=document.createElement('style')
- style.textContent=`@media(orientation:portrait){
- html:not(:fullscreen):not(:has(:fullscreen,[data-ma-playing])) :is(
- ytm-watch .player-container,#player-container-id,#player-container-id .html5-video-player,
- #player-container-id .html5-video-container,#player-container-id video.html5-main-video){
- height:56.25vw!important;max-height:none!important;
- width:100vw!important;max-width:none!important;margin-inline:0!important;padding-inline:0!important;left:0!important}
- #player-container-id video.html5-main-video{top:0!important;object-fit:contain!important}
- }`
+ style.id='maShorts'
+ style.textContent=`
+ ytm-reel-shelf-renderer,ytd-reel-shelf-renderer,ytm-shorts-lockup-view-model,
+ ytm-shorts-lockup-view-model-v2,ytd-reel-item-renderer,ytm-reel-item-renderer,
+ :is(ytm-rich-item-renderer,ytd-rich-item-renderer,ytm-video-with-context-renderer,
+ ytm-compact-video-renderer,ytd-video-renderer,ytd-compact-video-renderer,
+ ytd-grid-video-renderer,ytm-pivot-bar-item-renderer,ytd-guide-entry-renderer,
+ ytd-mini-guide-entry-renderer,ytd-rich-shelf-renderer):has(a[href^="/shorts/"],a[href="/shorts"]),
+ a[href="/shorts"],a[href^="/shorts/"]{display:none!important}`
  document.head?.appendChild(style)
 }
 const media=()=>[...document.querySelectorAll('video,audio')]
@@ -70,11 +71,13 @@ function stop(){
  observer.disconnect();clearTimeout(timer)
  for(const m of saved.keys())restore(m)
  document.getElementById('maCosmetic')?.remove()
+ document.getElementById('maShorts')?.remove()
 }
 window.addEventListener('pagehide',stop)
 window.ma={
  install(s,c={}){
   stop();preferred=s;config=c
+  if(youtube&&c.hideShorts)hideShorts()
   if(c.filter){
    const style=document.createElement('style');style.id='maCosmetic'
    style.textContent='ins.adsbygoogle,iframe[id^="google_ads_iframe_"]{display:none!important}'

@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
     fun put(key:String,value:String) {
         prefs.edit().putString(key,value).apply()
         revision++
+        if(key=="hideShorts")tabs.forEach{it.install()}
     }
     fun on(key:String) = get(key)=="1"
     fun t(en:String,zh:String)=if(get("lang",Locale.getDefault().language)=="zh") zh else en
@@ -273,8 +274,10 @@ class MainActivity : ComponentActivity() {
         }
         val names=names()
         BackHandler(page!=0){page=0}
+        val sideMenus=androidx.compose.ui.platform.LocalConfiguration.current.orientation==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE && page==1 && current?.dead==false
         Scaffold(bottomBar={
-            if(!mini && full==null)NavigationBar {
+            if(!mini && full==null && !sideMenus)NavigationBar {
                 destinations.forEachIndexed { index,i ->
                     val s=names[i]
                     NavigationBarItem(page==i,{selectPage(i)},icon={Text(listOf("⌂","▶","♫","★","⚙")[index],style=MaterialTheme.typography.titleLarge)},label={Text(s,maxLines=1)})
@@ -285,7 +288,7 @@ class MainActivity : ComponentActivity() {
                 // Keep the AndroidView attached across navigation, fullscreen and PiP.
                 val visible=if(mini)pipTab else current
                 for(tab in tabs)key(tab){
-                    Browser(tab,tab==visible && full==null)
+                    Browser(tab,tab==visible && full==null,sideMenus && tab==visible && !mini && full==null)
                 }
                 if(!webPage && !mini)Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                     .pointerInput(Unit){awaitPointerEventScope{while(true)awaitPointerEvent() }},contentAlignment=Alignment.TopCenter){
@@ -336,6 +339,9 @@ class MainActivity : ComponentActivity() {
         Row { listOf(t("Light","浅色"),t("Dark","深色"),"AMOLED").forEachIndexed{i,s->
             TextButton({put("light",if(i==0)"1" else "0");put("oled",if(i==2)"1" else "0")}){Text(s)}
         } }
+        Heading("YouTube")
+        Toggle(t("Narrow landscape page","横屏收窄网页"),"largeLandscape",inverted=true)
+        Toggle(t("Hide Shorts","隐藏 Shorts 短视频"),"hideShorts")
         Heading(t("Automatic picture-in-picture","自动画中画"))
         Toggle("YouTube","noPip",inverted=true)
         Toggle("YouTube Music","noMusicPip",inverted=true)

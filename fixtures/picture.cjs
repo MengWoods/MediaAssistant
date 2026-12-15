@@ -17,11 +17,17 @@ global.document={
 }
 require('../app/src/main/assets/media.js')
 ma.install(1,{filter:true})
-const layout=styles[0].textContent
-assert(layout.includes('100vw')&&layout.includes('56.25vw'))
-assert(layout.includes('object-fit:contain'))
-assert(layout.includes(':fullscreen')&&layout.includes('[data-ma-playing]'))
 assert(document.getElementById('maCosmetic').textContent.includes('ytm-ad-slot-renderer'))
+// Even stale options from older builds must leave inline and fullscreen sizing to YouTube.
+function nativePlayer(){
+ for(const style of styles)assert.doesNotMatch(style.textContent,/html5-main-video|player-container|movie_player|object-fit|:fullscreen|--ma-ratio|height:|width:/)
+}
+nativePlayer()
+ma.install(1,{crop:true,nativeVideo:false,hideShorts:true})
+assert(document.getElementById('maShorts').textContent.includes('/shorts/'))
+nativePlayer()
+ma.install(1,{filter:true})
+assert(!document.getElementById('maShorts'))
 ma.compact(true)
 assert(!videos[0]['data-ma-playing'])
 assert(videos[1]['data-ma-playing'])
@@ -35,6 +41,7 @@ ma.compact(false)
 assert(!videos[0]['data-ma-playing'])
 assert(!videos[1]['data-ma-playing'])
 assert(!document.getElementById('maPip'))
+nativePlayer()
 ma.reset()
 assert(!document.getElementById('maCosmetic'))
 console.log('PASS picture-in-picture and filter cleanup')

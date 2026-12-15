@@ -41,12 +41,14 @@ class Tab(val a:MainActivity,val destination:Int){
         with(web.settings){
             javaScriptEnabled=!a.on("noJS")
             domStorageEnabled=true
+            if(destination==6 || destination==1)mediaPlaybackRequiresUserGesture=false
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setSupportZoom(true);builtInZoomControls=true;displayZoomControls=false
             useWideViewPort=true;loadWithOverviewMode=true
         }
+        if(destination==6)applyLayout(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.setDownloadListener{u,_,_,_,_->if(host(u)!="")download=u}
         web.webChromeClient=object:WebChromeClient(){
@@ -110,9 +112,12 @@ class Tab(val a:MainActivity,val destination:Int){
     }
     fun load(u:String){if(!dead&&host(u)!="")web.loadUrl(u)}
     fun toggleLayout(){
-        desktop=!desktop
-        web.settings.userAgentString=if(desktop)mobile.replace(" Mobile","").replace(Regex("\\(Linux[^)]*\\)"),"(X11; Linux x86_64)") else mobile
+        applyLayout(!desktop)
         web.reload()
+    }
+    private fun applyLayout(enabled:Boolean){
+        desktop=enabled
+        web.settings.userAgentString=if(desktop)mobile.replace(" Mobile","").replace(Regex("\\(Linux[^)]*\\)"),"(X11; Linux x86_64)") else mobile
     }
     fun close(){(web.parent as? ViewGroup)?.removeView(web);web.destroy()}
 }
@@ -135,7 +140,6 @@ fun MainActivity.browse(url:String){
         return
     }
     val w=tab.web
-    val youtube=youtubeUrl(tab.url)
     var expanded by remember(tab){mutableStateOf(false)}
     var speedBar by remember(tab){mutableStateOf(false)}
     BackHandler(visible && !mini){if(w.canGoBack())w.goBack() else page=0}
@@ -146,7 +150,6 @@ fun MainActivity.browse(url:String){
                 TextButton({expanded=!expanded}){Text(if(expanded)"⌃" else "☰")}
                 TextButton({speedBar=!speedBar;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
                 TextButton({picture()}){Text(t("PiP","小窗"))}
-                if(youtube)TextButton({subscribe(tab)}){Text(t("+ Channel","＋订阅"))}
                 TextButton({section="channels";page=3}){Text(t("Feed","订阅流"))}
             }
             if(speedBar){

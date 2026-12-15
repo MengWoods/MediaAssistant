@@ -24,6 +24,7 @@ function movie(){
  for(let i=0;i<3;i++){
   m.ad={button:reused}
   await scan();await scan()
+  m.muted=false;m.volumechange();assert(m.muted)
   assert.equal(m.playbackRate,4);assert(m.muted);assert(!b.muted)
   m.ad=null;await scan()
   assert.equal(m.playbackRate,1.5);assert(!m.muted)

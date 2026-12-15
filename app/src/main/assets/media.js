@@ -11,14 +11,13 @@ if(youtube){
  document.head?.appendChild(style)
 }
 const media=()=>[...document.querySelectorAll('video,audio')]
-let compactMode=false,preferred,config={},timer
-const saved=new Map(),seen=new WeakSet(),clicked=new WeakSet(),failed=new WeakSet()
+let lastPlaying,compactMode=false,preferred,config={},timer
+const saved=new Map(),seen=new WeakSet(),failed=new WeakSet()
 function apply(m,s){try{if(s!=null)m.playbackRate=s}catch{}}
 function restore(m){
  const old=saved.get(m)
  if(!old)return
  saved.delete(m)
- if(old.button)clicked.delete(old.button)
  if(m.playbackRate===old.applied)apply(m,old.rate)
  if(old.mutedByUs&&m.muted)m.muted=old.muted
 }
@@ -30,10 +29,12 @@ function scan(){
  }
  for(const m of saved.keys())if(!all.includes(m))restore(m)
  for(const m of all){
+  if(!m.paused&&!m.ended)lastPlaying=m
   if(!seen.has(m)){
    seen.add(m)
    apply(m,preferred)
-   m.addEventListener('playing',()=>{if(compactMode)scan()})
+   m.addEventListener('volumechange',()=>{if(saved.get(m)?.mutedByUs&&!m.muted)scan()})
+   m.addEventListener('playing',()=>{lastPlaying=m;if(compactMode)scan()})
    m.addEventListener('loadedmetadata',()=>{failed.delete(m);restore(m);apply(m,preferred);scan()})
    for(const event of ['error','ended','emptied'])m.addEventListener(event,()=>{failed.add(m);restore(m)})
   }
@@ -44,15 +45,19 @@ function scan(){
    const old={rate:m.playbackRate,muted:m.muted}
    saved.set(m,old)
    if(config.rate){apply(m,config.rate);old.applied=m.playbackRate}
-   if(config.mute){m.muted=true;old.mutedByUs=true}
   }
-  if(config.skip&&ad.button&&!clicked.has(ad.button)){
-   saved.get(m).button=ad.button
-   clicked.add(ad.button);ad.button.click()
+  const state=saved.get(m)
+  if(config.mute&&!m.muted){state.mutedByUs=true;m.muted=true}
+  if(config.skip&&ad.button){
+   const now=Date.now()
+   if(state.button!==ad.button||now-state.lastClick>=800){
+    state.button=ad.button;state.lastClick=now
+    ad.button.click()
+   }
   }
  }
  clearTimeout(timer)
- if(saved.size)timer=setTimeout(scan,1000)
+ if(saved.size)timer=setTimeout(scan,250)
 }
 let scheduled=false
 const observer=new MutationObserver(()=>{
@@ -78,21 +83,32 @@ window.ma={
  },
  speed(s){preferred=s;media().forEach(m=>{apply(m,s);const old=saved.get(m);if(old)old.applied=null})},
  reset(){this.install(1);this.speed(1)},
- compact(active){
+ compact(active,resume=false){
   compactMode=active
   document.getElementById('maPip')?.remove()
   document.querySelectorAll('[data-ma-playing]').forEach(v=>v.removeAttribute('data-ma-playing'))
   if(!active)return
-  const video=media().find(v=>v.tagName==='VIDEO'&&!v.paused&&!v.ended)||document.querySelector('video')
+  const all=media()
+  const current=all.find(v=>!v.paused&&!v.ended)||lastPlaying||all[0]
+  if(resume&&current&&!current.ended){
+   // Only retry a pause during the transition, never loop against a user pause.
+   setTimeout(()=>{
+    if(compactMode&&current.paused&&!current.ended&&media().includes(current))current.play().catch(()=>{})
+   },350)
+  }
+  const video=current?.tagName==='VIDEO'?current:null
   if(!video)return
   video.setAttribute('data-ma-playing','')
   const style=document.createElement('style')
   style.id='maPip'
-  style.textContent=`body *{visibility:hidden!important}
-    *:has(video){transform:none!important;contain:none!important;overflow:visible!important}
+  style.textContent=`html,body{margin:0!important;overflow:hidden!important}
+    body *:has(video[data-ma-playing]){
+     position:static!important;transform:none!important;contain:none!important;overflow:visible!important;
+     clip-path:none!important;opacity:1!important;filter:none!important;isolation:auto!important;
+     will-change:auto!important;visibility:visible!important}
     body video[data-ma-playing]{
      position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;
-     visibility:visible!important;object-fit:contain!important;background:black!important;z-index:2147483647!important}`
+     opacity:1!important;transform:none!important;max-width:none!important;max-height:none!important;visibility:visible!important;object-fit:contain!important;z-index:2147483647!important}`
   document.head?.appendChild(style)
  },
  rates(){return media().map(m=>m.playbackRate+'×').join(' / ')||'—'},

@@ -48,7 +48,9 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(active,c)
         if(active && pipTab==null)pipTab=playingTab ?: current
         mini=active
-        pipTab?.takeUnless{it.dead}?.web?.evaluateJavascript("window.ma?.compact($active)",null)
+        pipTab?.takeUnless{it.dead}?.let { tab ->
+            tab.web.evaluateJavascript("window.ma?.compact($active, "+(active && tab.playing)+")",null)
+        }
         if(!active)pipTab=null
     }
     val tabs=mutableStateListOf<Tab>()
@@ -94,7 +96,45 @@ class MainActivity : ComponentActivity() {
             android.webkit.WebStorage.getInstance().deleteAllData()
         }.onFailure{fail(t("WebView cleanup unavailable","无法清理浏览器"))}
     }
-    override fun onDestroy(){exitFull();tabs.forEach{it.close()};super.onDestroy()}
+    private val sleepHandler=Handler(Looper.getMainLooper())
+    private var deadline by mutableLongStateOf(0L)
+    private val expire=Runnable {
+        deadline=0L
+        stopService(Intent(this,Shade::class.java))
+        stopService(Intent(this,Playback::class.java))
+        finishAndRemoveTask()
+    }
+    internal fun scheduleSleep(delay:Long){
+        sleepHandler.removeCallbacks(expire)
+        deadline=if(delay==0L)0L else SystemClock.elapsedRealtime()+delay
+        if(delay>0)sleepHandler.postDelayed(expire,delay)
+    }
+    @Composable fun SleepTimer(){
+        var now by remember(deadline){mutableLongStateOf(SystemClock.elapsedRealtime())}
+        LaunchedEffect(deadline){
+            while(deadline>0){
+                now=SystemClock.elapsedRealtime()
+                kotlinx.coroutines.delay(1000)
+            }
+        }
+        Heading(t("Sleep timer • stop playback and close app","睡眠定时 • 停止播放并退出"))
+        Tools{
+            for(m in listOf(15,30,60))OutlinedButton({scheduleSleep(m*60_000L)}){Text(t("$m min","${m}分钟"))}
+        }
+        if(deadline>0){
+            val left=(deadline-now+59999).coerceAtLeast(0)/60000
+            TextButton({scheduleSleep(0)}){Text(t("$left min left • Cancel","剩余 $left 分钟 • 取消"))}
+        }
+    }
+    private fun clearWebCache(){
+        runCatching{
+            val existing=tabs.firstOrNull{!it.dead}?.web
+            val web=existing ?: android.webkit.WebView(this)
+            try{web.clearCache(true)}finally{if(existing==null)web.destroy()}
+        }.onSuccess{note(t("Web cache cleared","网页缓存已清除"))}
+         .onFailure{fail(t("Could not clear cache","无法清除缓存"))}
+    }
+    override fun onDestroy(){sleepHandler.removeCallbacks(expire);exitFull();tabs.forEach{it.close()};super.onDestroy()}
     private val notifications=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){
         note(if(it)t("Tap again to start","再次点击启动") else t("Notifications required for safe exit","需要通知权限以安全退出"))
     }
@@ -143,6 +183,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume(){ super.onResume(); revision++ }
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
+        state?.getLong("sleepDeadline")?.takeIf{it>0}?.let{
+            scheduleSleep((it-SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+        }
         if(!prefs.contains("controlsV2")){
             val edit=prefs.edit().putBoolean("controlsV2",true).putString("single","0").putString("hide","0")
             for(k in listOf("filter","skip","accel"))if(!prefs.contains(k))edit.putString(k,"1")
@@ -153,6 +196,7 @@ class MainActivity : ComponentActivity() {
             if(get("adRate") in listOf("","4"))edit.putString("adRate","16")
             edit.apply()
         }
+        if(!prefs.contains("mute"))put("mute","1")
         domains=blockedDomains+entries("hosts")
         enableEdgeToEdge()
         page=state?.getInt("page")?.takeIf{it in 0..6}
@@ -166,7 +210,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme=scheme){ Shell() }
         }
     }
-    override fun onSaveInstanceState(out:Bundle){ out.putInt("page",page); super.onSaveInstanceState(out) }
+    override fun onSaveInstanceState(out:Bundle){ out.putInt("page",page); out.putLong("sleepDeadline",deadline); super.onSaveInstanceState(out) }
     val destinations=listOf(0,1,6,3,4)
     fun names()=listOf(t("Home","主页"),"YouTube",t("Local & direct media","本地文件与媒体直链"),t("Library","收藏"),t("Settings","设置"),t("Diagnostics","诊断"),"YT Music")
     fun selectPage(destination:Int){
@@ -178,7 +222,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(tab){
                 while(!tab.dead){
                     if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
-                        tab.web.evaluateJavascript("Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended&&!v.muted)"){
+                        tab.web.evaluateJavascript("Array.from(document.querySelectorAll('video,audio')).some(v=>!v.paused&&!v.ended)"){
                             tab.playing=it=="true"
                         }
                     }
@@ -250,6 +294,7 @@ class MainActivity : ComponentActivity() {
                 ShadeButtons()
             }
         }
+        SleepTimer()
         Summary()
         TextButton({section="plays";page=3}){Text(t("Playback history","播放历史"))}
         destinations.drop(1).forEach { i -> OutlinedButton({selectPage(i)},Modifier.fillMaxWidth()){Text(names()[i])} }
@@ -264,6 +309,7 @@ class MainActivity : ComponentActivity() {
     @Composable fun Options(){
         TextButton({put("lang",t("zh","en"))}){Text("English / 简体中文")}
         OutlinedButton({page=2}){Text(names()[2])}
+        SleepTimer()
         Heading(t("Appearance","外观"))
         Row { listOf(t("Light","浅色"),t("Dark","深色"),"AMOLED").forEachIndexed{i,s->
             TextButton({put("light",if(i==0)"1" else "0");put("oled",if(i==2)"1" else "0")}){Text(s)}
@@ -273,6 +319,7 @@ class MainActivity : ComponentActivity() {
         Toggle(t("Disable JavaScript","禁用 JavaScript"),"noJS")
         LaunchedEffect(on("noJS")){tabs.filterNot{it.dead}.forEach{it.web.settings.javaScriptEnabled=!on("noJS")}}
         Toggle(t("Stop recording history (cookies remain)","不记录历史（保留 Cookie）"),"noLog")
+        TextButton({clearWebCache()}){Text(t("Clear YouTube & Music web cache • keep sign-ins","清除网页缓存，保留登录状态"))}
         TextButton({clearLocal()}){Text(t("Close tabs and clear history, storage and cookies","关闭标签并清除历史、存储和 Cookie"))}
         Heading(t("Web ad management • experimental","网页广告管理 • 实验性"))
         Toggle(t("Block known ad hosts and frames","过滤广告域名和框架"),"filter")

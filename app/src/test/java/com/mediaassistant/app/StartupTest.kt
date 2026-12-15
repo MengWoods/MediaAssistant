@@ -13,6 +13,21 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class StartupTest {
+    @Test fun sleepCanBeCancelledAndRescheduled(){
+        Robolectric.buildActivity(MainActivity::class.java).use { controller ->
+            controller.setup()
+            val activity=controller.get()
+            val main=shadowOf(Looper.getMainLooper())
+            activity.scheduleSleep(500)
+            activity.scheduleSleep(0)
+            main.idleFor(Duration.ofMillis(600))
+            assertFalse(activity.isFinishing)
+            activity.scheduleSleep(500)
+            main.idleFor(Duration.ofMillis(600))
+            assertTrue(activity.isFinishing)
+        }
+    }
+
     @Test fun invalidSavedPageFallsBackWithoutClearingLibrary(){
         val prefs=org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("local",0)
         prefs.edit().putString("start","99").putBoolean("oled",true)
@@ -58,6 +73,7 @@ class ServiceTabsTest {
         assertTrue(youtube.isAttachedToWindow)
         assertEquals("https://m.youtube.com/",youtube.url)
         go(6)
+        assertTrue(a.current!!.desktop)
         assertTrue(a.current!!.web.isAttachedToWindow)
         assertEquals("https://music.youtube.com/",a.current!!.web.url)
         go(0)

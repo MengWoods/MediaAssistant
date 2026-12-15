@@ -35,3 +35,12 @@ assert(!document.getElementById('maPip'))
 ma.reset()
 assert(!document.getElementById('maCosmetic'))
 console.log('PASS picture-in-picture and filter cleanup')
+let resumed=0
+videos[0].play=async()=>{resumed++}
+videos[0].paused=true
+ma.compact(true,true)
+setTimeout(()=>{
+ assert.equal(resumed,1)
+ ma.compact(false)
+ console.log('PASS PiP transition resume')
+},400)

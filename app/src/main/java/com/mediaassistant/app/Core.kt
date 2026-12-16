@@ -31,7 +31,8 @@ fun nextIndex(index:Int,size:Int,step:Int)=Math.floorMod(index+step,size)
 
 val flagKeys="light oled hideSites noJS noLog filter skip mute accel dim single large fade hide noPip noMusicPip audio largeLandscape hideShorts".split(" ")
 fun portable(key:String,value:String)=when(key){
-    "start"->value in listOf("0","1","2","3","4","6")
+    "start"->value in listOf("0","1","2","3","4","6","7")
+    "pageWidth"->value.toIntOrNull()?.let{it in 320..1600}==true
     "adRate"->value in listOf("2","4","8","16")
     "lang"->value in listOf("zh","en")
     "mode"->value in listOf("web","external","player")

@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun webAndWidthPreferences(){
+        assertTrue(portable("start","7"))
+        for(width in listOf("320","480","1600"))assertTrue(portable("pageWidth",width))
+        for(width in listOf("319","1601","NaN"))assertFalse(portable("pageWidth",width))
+    }
     @Test fun customTimer(){
         assertEquals(60_000L,customSleepDelay("1"))
         assertEquals(2_220_000L,customSleepDelay("37"))

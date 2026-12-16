@@ -13,6 +13,29 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class StartupTest {
+    @Test fun readingKeepsMediaTabAndWidth(){
+        Robolectric.buildActivity(MainActivity::class.java).use { controller ->
+            controller.setup()
+            val activity=controller.get()
+            activity.selectPage(1)
+            val player=requireNotNull(activity.current)
+            activity.put("pageWidth","660")
+            activity.selectPage(7)
+            val main=shadowOf(Looper.getMainLooper())
+            main.idleFor(Duration.ofMillis(300))
+            val browser=requireNotNull(activity.reading)
+            assertNotSame(player.web,browser)
+            assertNull(activity.current)
+            activity.selectPage(1)
+            main.idleFor(Duration.ofMillis(300))
+            assertSame(player,activity.current)
+            assertEquals(660,activity.pageWidth())
+            activity.selectPage(7)
+            main.idleFor(Duration.ofMillis(300))
+            assertSame(browser,activity.reading)
+        }
+    }
+
     @Test fun musicInheritsLegacyPipPreferenceOnce(){
         val prefs=org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("local",0)
         prefs.edit().putString("noPip","1").commit()
@@ -85,6 +108,15 @@ class ServiceTabsTest {
         val youtube=tab.web
         assertTrue(youtube.isAttachedToWindow)
         assertEquals("https://m.youtube.com/",youtube.url)
+        go(7)
+        val reader=requireNotNull(a.reading)
+        assertTrue(reader.isAttachedToWindow)
+        assertTrue(youtube.isAttachedToWindow)
+        go(1)
+        assertSame(youtube,a.current!!.web)
+        go(7)
+        assertSame(reader,a.reading)
+        assertTrue(reader.isAttachedToWindow)
         go(6)
         assertTrue(a.current!!.desktop)
         assertTrue(a.current!!.web.isAttachedToWindow)

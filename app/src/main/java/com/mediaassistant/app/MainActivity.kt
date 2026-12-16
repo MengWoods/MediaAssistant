@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
     }
     fun clearLocal(){
         tabs.forEach{if(!it.dead)it.web.clearCache(true);it.close()}
+        reading?.destroy();reading=null
         tabs.clear();source=""
         val retained=entries("stars").toSet()+Playback.instance?.queue.orEmpty()
         contentResolver.persistedUriPermissions.filterNot{it.uri.toString() in retained}.forEach{
@@ -156,7 +157,8 @@ class MainActivity : ComponentActivity() {
         }.onSuccess{note(t("Web cache cleared","网页缓存已清除"))}
          .onFailure{fail(t("Could not clear cache","无法清除缓存"))}
     }
-    override fun onDestroy(){sleepHandler.removeCallbacks(expire);exitFull();tabs.forEach{it.close()};super.onDestroy()}
+    var reading:android.webkit.WebView?=null
+    override fun onDestroy(){reading?.destroy();sleepHandler.removeCallbacks(expire);exitFull();tabs.forEach{it.close()};super.onDestroy()}
     private val notifications=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){
         note(if(it)t("Tap again to start","再次点击启动") else t("Notifications required for safe exit","需要通知权限以安全退出"))
     }
@@ -223,8 +225,8 @@ class MainActivity : ComponentActivity() {
         if(!prefs.contains("mute"))put("mute","1")
         domains=blockedDomains+entries("hosts")
         enableEdgeToEdge()
-        page=state?.getInt("page")?.takeIf{it in 0..6}
-            ?: get("start").toIntOrNull()?.takeIf{it in destinations || it==2} ?: 0
+        page=state?.getInt("page")?.takeIf{it in 0..7}
+            ?: get("start").toIntOrNull()?.takeIf{it in destinations || it==2 || it==3} ?: 0
         selectPage(page)
         setContent {
             val teal=Color(0xFF006B60)
@@ -235,10 +237,11 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onSaveInstanceState(out:Bundle){ out.putInt("page",page); out.putLong("sleepDeadline",deadline); super.onSaveInstanceState(out) }
-    val destinations=listOf(0,1,6,3,4)
-    fun names()=listOf(t("Home","主页"),"YouTube",t("Local & direct media","本地文件与媒体直链"),t("Library","收藏"),t("Settings","设置"),t("Diagnostics","诊断"),"YT Music")
+    val destinations=listOf(0,1,6,7,4)
+    fun names()=listOf(t("Home","主页"),"YouTube",t("Local & direct media","本地文件与媒体直链"),t("Library","收藏"),t("Settings","设置"),t("Diagnostics","诊断"),"YT Music",t("Web","网页"))
     fun selectPage(destination:Int){
         page=destination
+        if(page==7 && reading==null)reading=runCatching{createReadingView()}.getOrNull()
         if(webPage && current==null)newTab()
     }
     @Composable fun Shell(){
@@ -275,12 +278,20 @@ class MainActivity : ComponentActivity() {
         val names=names()
         BackHandler(page!=0){page=0}
         val sideMenus=androidx.compose.ui.platform.LocalConfiguration.current.orientation==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE && page==1 && current?.dead==false
-        Scaffold(bottomBar={
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE && webPage && current?.dead==false
+        Scaffold(topBar={
+            if(!mini && full==null && !webPage && page!=7){
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=12.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    BlackButton()
+                    Text(if(page==0)"Media Assistant" else names[page],style=MaterialTheme.typography.titleLarge)
+                }
+            }
+        },bottomBar={
             if(!mini && full==null && !sideMenus)NavigationBar {
                 destinations.forEachIndexed { index,i ->
                     val s=names[i]
-                    NavigationBarItem(page==i,{selectPage(i)},icon={Text(listOf("⌂","▶","♫","★","⚙")[index],style=MaterialTheme.typography.titleLarge)},label={Text(s,maxLines=1)})
+                    NavigationBarItem(page==i,{selectPage(i)},icon={DestinationIcon(index)},label={Text(s,maxLines=1)})
                 }
             }
         }) { pad ->
@@ -293,9 +304,8 @@ class MainActivity : ComponentActivity() {
                 if(!webPage && !mini)Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                     .pointerInput(Unit){awaitPointerEventScope{while(true)awaitPointerEvent() }},contentAlignment=Alignment.TopCenter){
                   key(page){
-                    if(page==3)Library() else
+                    if(page==7)ReadingPage() else if(page==3)Library() else
                     Column(Modifier.widthIn(max=760.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        Text(if(page==0) "Media Assistant" else names[page],style=MaterialTheme.typography.headlineMedium)
                         when(page){
                             0->Home()
                             2->Player()
@@ -308,6 +318,11 @@ class MainActivity : ComponentActivity() {
                 full?.let{v->
                     BackHandler{exitFull()}
                     androidx.compose.ui.viewinterop.AndroidView({v},Modifier.fillMaxSize().zIndex(2f))
+                    if(!mini)Surface(
+                        modifier=Modifier.align(Alignment.TopStart).zIndex(3f).displayCutoutPadding().padding(6.dp),
+                        shape=androidx.compose.foundation.shape.CircleShape,
+                        color=Color.Black.copy(alpha=0.45f),contentColor=Color.White
+                    ){BlackButton()}
                 }
             }
         }
@@ -321,7 +336,6 @@ class MainActivity : ComponentActivity() {
         }
         SleepTimer()
         Summary()
-        TextButton({section="plays";page=3}){Text(t("Playback history","播放历史"))}
         destinations.drop(1).forEach { i -> OutlinedButton({selectPage(i)},Modifier.fillMaxWidth()){Text(names()[i])} }
     }
     @Composable fun Toggle(label:String,key:String,inverted:Boolean=false){
@@ -333,14 +347,15 @@ class MainActivity : ComponentActivity() {
     @Composable fun Heading(s:String)=Text(s,style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
     @Composable fun Options(){
         TextButton({put("lang",t("zh","en"))}){Text("English / 简体中文")}
+        OutlinedButton({section="stars";page=3}){Text(t("Library & history","收藏与历史"))}
         OutlinedButton({page=2}){Text(names()[2])}
         SleepTimer()
         Heading(t("Appearance","外观"))
         Row { listOf(t("Light","浅色"),t("Dark","深色"),"AMOLED").forEachIndexed{i,s->
             TextButton({put("light",if(i==0)"1" else "0");put("oled",if(i==2)"1" else "0")}){Text(s)}
         } }
-        Heading("YouTube")
-        Toggle(t("Narrow landscape page","横屏收窄网页"),"largeLandscape",inverted=true)
+        Heading(t("Landscape width • YouTube & Music","横屏页面宽度 · YouTube 与音乐"))
+        WidthControl()
         Toggle(t("Hide Shorts","隐藏 Shorts 短视频"),"hideShorts")
         Heading(t("Automatic picture-in-picture","自动画中画"))
         Toggle("YouTube","noPip",inverted=true)
@@ -377,7 +392,7 @@ class MainActivity : ComponentActivity() {
     @Composable fun SelectionContainerReport(){
         revision
         val stage by Playback.stage.collectAsState()
-        val report="""Media Assistant 1.2.0 • Android ${Build.VERSION.RELEASE}
+        val report="""Media Assistant 1.5.0 • Android ${Build.VERSION.RELEASE}
 WebView ${runCatching{android.webkit.WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "—"}
 Tabs ${tabs.size} • JS ${!on("noJS")}
 HTML 0.25–4× • 8/16× experimental

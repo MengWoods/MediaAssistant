@@ -149,26 +149,34 @@ fun MainActivity.browse(url:String){
         }
     }
     var expanded by remember(tab){mutableStateOf(false)}
+    var sizing by remember(tab){mutableStateOf(false)}
     var speedBar by remember(tab){mutableStateOf(false)}
     BackHandler(visible && !mini){if(w.canGoBack())w.goBack() else page=0}
     val layer=if(visible)Modifier.zIndex(1f) else Modifier.alpha(0f).clearAndSetSemantics{}
     val controls:@Composable ()->Unit={
-        TextButton({expanded=!expanded;speedBar=false}){Text(if(expanded)"⌃" else "☰")}
-        TextButton({speedBar=!speedBar;expanded=false;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
-        TextButton({landscape=!landscape}){Text(if(landscape)t("Auto","自动旋转") else t("Landscape","横屏"))}
-        TextButton({picture()}){Text(t("PiP","小窗"))}
+        BlackButton()
+        IconButton({expanded=!expanded;speedBar=false;sizing=false}){Text(if(expanded)"⌃" else "☰")}
+        TextButton({speedBar=!speedBar;expanded=false;sizing=false;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
+        IconButton({landscape=!landscape}){
+            Icon(androidx.compose.ui.res.painterResource(if(landscape)R.drawable.rotate_portrait else R.drawable.rotate_landscape),
+                if(landscape)t("Auto rotate","自动旋转") else t("Landscape","横屏"))
+        }
+        if(sideMenus)IconButton({sizing=!sizing;expanded=false;speedBar=false}){
+            Text("↔",Modifier.semantics{contentDescription=t("Page width","页面宽度")})
+        }
+        IconButton({picture()}){Icon(androidx.compose.ui.res.painterResource(R.drawable.pip),t("Picture in picture","画中画"))}
     }
     BoxWithConstraints(layer.fillMaxSize(),contentAlignment=Alignment.Center){
         // Narrow the actual viewport so the mobile site measures the same width as the video.
-        val viewport=if(sideMenus) minOf(maxWidth-144.dp,if(on("largeLandscape"))maxWidth else 480.dp) else maxWidth
+        val viewport=if(sideMenus) minOf(maxWidth-144.dp,pageWidth().dp) else maxWidth
         if(sideMenus){
-            Column(Modifier.align(Alignment.CenterStart).width(72.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.align(Alignment.TopStart).width(72.dp).verticalScroll(rememberScrollState()),
                 horizontalAlignment=Alignment.CenterHorizontally){controls()}
             Column(Modifier.align(Alignment.CenterEnd).width(72.dp).verticalScroll(rememberScrollState()),
                 horizontalAlignment=Alignment.CenterHorizontally){
                 destinations.forEachIndexed{index,destination->
                     TextButton({selectPage(destination)},Modifier.semantics{contentDescription=names()[destination]}){
-                        Text(listOf("⌂","▶","♫","★","⚙")[index],style=MaterialTheme.typography.titleLarge)
+                        DestinationIcon(index)
                     }
                 }
             }
@@ -176,6 +184,7 @@ fun MainActivity.browse(url:String){
         Column(Modifier.width(viewport.coerceAtLeast(1.dp)).fillMaxHeight()){
         if(visible && !mini){
             if(!sideMenus)Tools{controls()}
+            if(sideMenus && sizing)WidthControl()
             if(speedBar){
                 val index=speeds.indexOf(get("speed:"+host(tab.url)).toDoubleOrNull()?:1.0).coerceAtLeast(0)
                 Row(verticalAlignment=Alignment.CenterVertically){

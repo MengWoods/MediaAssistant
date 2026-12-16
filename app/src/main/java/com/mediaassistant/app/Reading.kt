@@ -36,6 +36,8 @@ fun MainActivity.pageWidth()=get("pageWidth").toIntOrNull()?.coerceIn(320,1600)
     }
 }
 
+private const val WEB_HOME="https://duckduckgo.com/"
+
 fun MainActivity.createReadingView():WebView =
     WebView(this).apply {
         settings.allowFileAccess=false
@@ -54,6 +56,7 @@ fun MainActivity.createReadingView():WebView =
                 return true
             }
         }
+        loadUrl(WEB_HOME)
     }
 
 @Composable fun MainActivity.ReadingPage(){
@@ -62,6 +65,7 @@ fun MainActivity.createReadingView():WebView =
     var input by remember{mutableStateOf(web.url.orEmpty())}
     var editing by remember{mutableStateOf(false)}
     val focus=LocalFocusManager.current
+    var canBack by remember(web){mutableStateOf(web.canGoBack())}
     fun go(){
         val url=address(input)
         if(url==null){note(t("Use HTTPS","请输入 HTTPS 网址"));return}
@@ -72,6 +76,7 @@ fun MainActivity.createReadingView():WebView =
         web.settings.javaScriptEnabled=!on("noJS")
         web.webChromeClient=object:WebChromeClient(){
             override fun onProgressChanged(view:WebView,progress:Int){
+                canBack=view.canGoBack()
                 if(progress==100 && !editing)view.url?.let{input=it}
             }
         }
@@ -81,14 +86,24 @@ fun MainActivity.createReadingView():WebView =
     BackHandler{if(web.canGoBack())web.goBack() else page=0}
     Column(Modifier.fillMaxSize()){
         Row(verticalAlignment=Alignment.CenterVertically){
+            IconButton({focus.clearFocus();web.loadUrl(WEB_HOME)}){
+                Icon(painterResource(R.drawable.web_home),t("Home","首页"))
+            }
+            IconButton({focus.clearFocus();web.goBack()},enabled=canBack){
+                Icon(painterResource(R.drawable.web_back),t("Back","后退"))
+            }
+            IconButton({focus.clearFocus();web.reload()}){
+                Icon(painterResource(R.drawable.web_refresh),t("Refresh","刷新"))
+            }
+            Spacer(Modifier.weight(1f))
             BlackButton()
-            IconButton({if(web.canGoBack())web.goBack()}){Text("←")}
+        }
+        Row(verticalAlignment=Alignment.CenterVertically){
             OutlinedTextField(input,{input=it},Modifier.weight(1f).onFocusChanged{editing=it.isFocused},singleLine=true,
                 placeholder={Text(t("Search or URL","搜索或输入网址"))},
                 keyboardOptions=KeyboardOptions(imeAction=ImeAction.Go),
                 keyboardActions=KeyboardActions(onGo={go()}))
-            IconButton({go()}){Text("→")}
-            IconButton({web.reload()}){Text("↻")}
+            IconButton({go()}){Icon(painterResource(R.drawable.web_go),t("Go","前往"))}
         }
         AndroidView({web},Modifier.fillMaxSize())
     }

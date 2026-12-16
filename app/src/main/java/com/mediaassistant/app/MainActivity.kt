@@ -392,7 +392,7 @@ class MainActivity : ComponentActivity() {
     @Composable fun SelectionContainerReport(){
         revision
         val stage by Playback.stage.collectAsState()
-        val report="""Media Assistant 1.5.0 • Android ${Build.VERSION.RELEASE}
+        val report="""Media Assistant 1.5.1 • Android ${Build.VERSION.RELEASE}
 WebView ${runCatching{android.webkit.WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "—"}
 Tabs ${tabs.size} • JS ${!on("noJS")}
 HTML 0.25–4× • 8/16× experimental

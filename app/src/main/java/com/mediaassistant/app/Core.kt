@@ -80,3 +80,16 @@ fun channelPath(url:String):String? {
 
 internal fun customSleepDelay(input:String):Long? =
     input.toIntOrNull()?.takeIf { it in 1..1440 }?.times(60_000L)
+
+// Keep the video identifier without tracking or account parameters.
+fun videoLink(url:String):String? {
+    if(!youtubeUrl(url))return null
+    val uri=runCatching{java.net.URI(url)}.getOrNull()?:return null
+    val id=when{
+        uri.path=="/watch"->uri.rawQuery?.split('&')?.firstOrNull{it.startsWith("v=")}?.drop(2)
+        uri.path.startsWith("/shorts/") || uri.path.startsWith("/live/")->uri.path.split('/')[2]
+        uri.host=="youtu.be"->uri.path.drop(1)
+        else->null
+    } ?: return null
+    return if(id.matches(Regex("[A-Za-z0-9_-]{11}"))) "https://m.youtube.com/watch?v=$id" else null
+}

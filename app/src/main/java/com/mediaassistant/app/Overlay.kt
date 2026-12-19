@@ -53,6 +53,10 @@ class Shade:Service(){
         var endedAt=0L
             private set
         var timerChanged:(()->Unit)?=null
+        fun interact(){
+            if(endedAt>0)endedAt=SystemClock.elapsedRealtime()
+            timerChanged?.invoke()
+        }
         fun cancelEnd(){
             if(endedAt==0L)return
             endedAt=0L
@@ -134,13 +138,13 @@ class Shade:Service(){
         val v=FrameLayout(this)
         val strip=LinearLayout(this)
         strip.gravity=Gravity.CENTER
-        val size=(48*resources.displayMetrics.density).toInt()
+        val size=minOf((68*resources.displayMetrics.density).toInt(),resources.displayMetrics.widthPixels/5)
         for((label,command) in listOf("⏮" to "previous","−10" to "back","▶Ⅱ" to "toggle","+10" to "forward","⏭" to "next")){
-            strip.addView(TextView(this).apply{
+            strip.addView(HoldButton(this,command).apply{
                 text=label
                 gravity=Gravity.CENTER
                 setTextColor(Color.rgb(85,85,85))
-                setOnLongClickListener{controlMedia(command);true}
+                textSize=20f
             },size,size)
         }
         val controls=LinearLayout(this).apply{
@@ -151,10 +155,11 @@ class Shade:Service(){
         val zh=p.getString("lang",java.util.Locale.getDefault().language)=="zh"
         val single=p.getString("single","")=="1"
         controls.addView(TextView(this).apply{
-            text=if(zh) "长按按钮触发，"+(if(single)"单击亮屏" else "三击亮屏")
-                else "Hold a button · "+(if(single)"Tap to return" else "Triple tap to return")
-            textSize=12f
-            setTextColor(Color.rgb(85,85,85))
+            gravity=Gravity.CENTER
+            text=if(zh) "长按按钮，圆环转满即确认\n按住 +10 可连续快进\n"+(if(single)"单击空白处退出息屏模式" else "连续点击空白处三次退出息屏模式")
+                else "Hold until the ring fills\nKeep holding +10 to repeat\n"+(if(single)"Tap outside to exit" else "Triple tap outside to exit")
+            textSize=17f
+            setTextColor(Color.rgb(150,150,150))
         })
         v.addView(controls,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
         v.setBackgroundColor(Color.BLACK)
@@ -173,10 +178,11 @@ class Shade:Service(){
         gestures.setOnDoubleTapListener(null)
         v.setOnTouchListener{_,event->
             if(event.pointerCount>1 || event.actionMasked==MotionEvent.ACTION_CANCEL)taps.reset()
+            if(event.actionMasked==MotionEvent.ACTION_DOWN)interact()
             gestures.onTouchEvent(event);true
         }
         wm.addView(v,params); view=v; mode="black"
-        handler.postDelayed({leave()},2*60*60*1000L)
+        interact()
     }
     private fun panel(open:Boolean,docked:Boolean=false){
         clear()
@@ -264,5 +270,56 @@ class Shade:Service(){
     }
     override fun onDestroy(){
         p.edit().remove("panelWanted").apply();clear();mode="";unregisterReceiver(lock);super.onDestroy()
+    }
+}
+
+private class HoldButton(context:Context,val command:String):TextView(context){
+    private val ring=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+        color=Color.rgb(120,210,190)
+        style=android.graphics.Paint.Style.STROKE
+        strokeWidth=3*resources.displayMetrics.density
+    }
+    private var start=0L
+    private var progress=0f
+    private val tick=object:Runnable{
+        override fun run(){
+            if(!isPressed || !isAttachedToWindow)return
+            progress=((SystemClock.uptimeMillis()-start)/500f).coerceIn(0f,1f)
+            invalidate()
+            if(progress<1f)postOnAnimation(this)
+            else{
+                Shade.interact()
+                controlMedia(command)
+                if(command=="forward")postDelayed(this,550L)
+            }
+        }
+    }
+    private fun reset(){
+        removeCallbacks(tick)
+        isPressed=false
+        progress=0f
+        invalidate()
+    }
+    override fun onDetachedFromWindow(){
+        reset()
+        super.onDetachedFromWindow()
+    }
+    override fun onTouchEvent(event:MotionEvent):Boolean{
+        when(event.actionMasked){
+            MotionEvent.ACTION_DOWN->{
+                Shade.interact()
+                isPressed=true
+                start=SystemClock.uptimeMillis()
+                postOnAnimation(tick)
+            }
+            MotionEvent.ACTION_MOVE->if(event.x<0 || event.y<0 || event.x>=width || event.y>=height)reset()
+            else->reset()
+        }
+        return true
+    }
+    override fun onDraw(canvas:android.graphics.Canvas){
+        super.onDraw(canvas)
+        val d=ring.strokeWidth
+        canvas.drawArc(d,d,width-d,height-d,-90f,360f*progress,false,ring)
     }
 }

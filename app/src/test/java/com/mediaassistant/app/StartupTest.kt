@@ -68,6 +68,9 @@ class StartupTest {
                 Shade.videoEnded()
                 main.idleFor(Duration.ofMinutes(14))
                 assertFalse(activity.isFinishing)
+                Shade.interact()
+                main.idleFor(Duration.ofMinutes(14))
+                assertFalse(activity.isFinishing)
                 main.idleFor(Duration.ofSeconds(61))
                 assertTrue(activity.isFinishing)
             } finally {

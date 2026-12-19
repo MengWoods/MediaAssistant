@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
             runCatching{contentResolver.releasePersistableUriPermission(it.uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}
         }
         val edit=prefs.edit().remove("history").remove("plays")
-        prefs.all.keys.filter{it.startsWith("resume:")||it.startsWith("speed:")||it.startsWith("allow:")}.forEach{edit.remove(it)}
+        prefs.all.keys.filter{it.startsWith("title:")||it.startsWith("resume:")||it.startsWith("speed:")||it.startsWith("allow:")}.forEach{edit.remove(it)}
         edit.apply();revision++
         runCatching{
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
@@ -108,20 +108,26 @@ class MainActivity : ComponentActivity() {
         finishAndRemoveTask()
     }
     private fun mediaBusy()=playingTab!=null || Playback.stage.value in listOf(Stage.PLAYING,Stage.PREPARING)
-    private val videoExpiry=Runnable {
-        if(Shade.mode=="black" && Shade.endedAt>0 && !mediaBusy())expire.run()
-        Shade.cancelEnd()
+    private val idleExpiry=Runnable {
+        if(!mediaBusy() && deadline==0L)expire.run()
     }
     private val updateVideoTimer:()->Unit={
-        sleepHandler.removeCallbacks(videoExpiry)
-        val minutes=get("videoIdle","15").toLongOrNull()?:15L
-        if(Shade.endedAt>0 && minutes>0 && !mediaBusy()){
-            sleepHandler.postDelayed(videoExpiry,(Shade.endedAt+minutes*60000L-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
-        }else Shade.cancelEnd()
+        sleepHandler.removeCallbacks(idleExpiry)
+        if(!mediaBusy() && deadline==0L){
+            val ended=Shade.endedAt
+            val delay=if(ended>0)(get("videoIdle","15").toLongOrNull()?:15L)*60000L else defaultSleep()
+            val elapsed=if(ended>0)SystemClock.elapsedRealtime()-ended else 0L
+            if(delay>0)sleepHandler.postDelayed(idleExpiry,(delay-elapsed).coerceAtLeast(0L))
+        }
+    }
+    override fun onUserInteraction(){
+        super.onUserInteraction()
+        Shade.interact()
     }
     internal fun scheduleSleep(delay:Long){
         sleepHandler.removeCallbacks(expire)
         deadline=if(delay==0L)0L else SystemClock.elapsedRealtime()+delay
+        updateVideoTimer()
         if(delay>0)sleepHandler.postDelayed(expire,delay)
     }
     @Composable fun SleepTimer(){
@@ -173,7 +179,7 @@ class MainActivity : ComponentActivity() {
     var reading:android.webkit.WebView?=null
     override fun onDestroy(){
         if(Shade.timerChanged===updateVideoTimer)Shade.timerChanged=null
-        sleepHandler.removeCallbacks(videoExpiry)
+        sleepHandler.removeCallbacks(idleExpiry)
         reading?.destroy();sleepHandler.removeCallbacks(expire);exitFull();tabs.forEach{it.close()};super.onDestroy()}
     private val notifications=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){
         note(if(it)t("Tap again to start","再次点击启动") else t("Notifications required for safe exit","需要通知权限以安全退出"))
@@ -196,7 +202,7 @@ class MainActivity : ComponentActivity() {
         }.onFailure{fail(t("Check system permissions","检查系统权限"))}
     }
     @Composable fun ShadeButtons(){
-        Text(t("Black overlay lasts up to 2 hours. Hold controls to use. ","黑屏最长两小时，长按控制播放。")+
+        Text(t("Hold until the ring fills. ","长按按钮至圆环转满确认。")+
             if(on("single"))t("Tap to exit.","单击退出。") else t("Triple tap to exit.","连续三击退出。"))
         Row(Modifier.horizontalScroll(rememberScrollState())){
             Button({activate("black")}){Text(t("Black screen","黑屏"))}
@@ -215,6 +221,12 @@ class MainActivity : ComponentActivity() {
     fun put(key:String,value:String) {
         prefs.edit().putString(key,value).apply()
         revision++
+        if(key=="plays" || key=="stars"){
+            val keep=(entries("plays")+entries("stars")).mapNotNull(::videoLink).toSet()
+            val edit=prefs.edit()
+            prefs.all.keys.filter{it.startsWith("title:") && it.removePrefix("title:") !in keep}.forEach{edit.remove(it)}
+            edit.apply()
+        }
         if(key=="videoIdle")updateVideoTimer()
         if(key in listOf("hideShorts","autoVideo","stopMusic"))tabs.forEach{it.install()}
     }
@@ -230,7 +242,7 @@ class MainActivity : ComponentActivity() {
         state?.getLong("sleepDeadline")?.takeIf{it>0}?.let{
             scheduleSleep((it-SystemClock.elapsedRealtime()).coerceAtLeast(1L))
         }
-        if(state==null)scheduleSleep(defaultSleep())
+
         if(!prefs.contains("controlsV2")){
             val edit=prefs.edit().putBoolean("controlsV2",true).putString("single","0").putString("hide","0")
             for(k in listOf("filter","skip","accel"))if(!prefs.contains(k))edit.putString(k,"1")
@@ -266,11 +278,26 @@ class MainActivity : ComponentActivity() {
     }
     @Composable fun Shell(){
         WebControls()
+        val nativeStage by Playback.stage.collectAsState()
+        LaunchedEffect(nativeStage){if(nativeStage==Stage.PLAYING)revision++}
+        LaunchedEffect(playingTab,nativeStage,Shade.mode,get("videoIdle"),get("sleepHours")){
+            if(mediaBusy())Shade.cancelEnd()
+            updateVideoTimer()
+        }
         for(tab in tabs)key(tab){
             LaunchedEffect(tab){
                 while(!tab.dead){
                     if(Shade.mode=="black" || lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
                         tab.web.evaluateJavascript("((ended)=>Array.from(document.querySelectorAll('video,audio')).some(v=>!v.paused&&!v.ended)?1:ended?2:0)(window.ma?.takeVideoEnd())"){
+                            if(it=="1" && tab.destination==1 && !on("noLog")){
+                                videoLink(tab.url)?.let { link ->
+                                    if(tab.lastVideo!=link){
+                                        record("plays",link)
+                                        saveTitle(tab,link)
+                                        tab.lastVideo=link
+                                    }
+                                }
+                            }else tab.lastVideo=""
                             tab.playing=it=="1"
                             if(tab.playing)Shade.cancelEnd()
                             if(it=="2" && tab.destination==1)Shade.videoEnded()
@@ -353,6 +380,21 @@ class MainActivity : ComponentActivity() {
                 ShadeButtons()
             }
         }
+        for((key,label) in listOf("plays" to t("Recently played","最近播放"),"stars" to t("Bookmarks","最近收藏"))){
+            val links=entries(key).take(4)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Heading(label)
+                Spacer(Modifier.weight(1f))
+                TextButton({section=key;page=3}){Text(t("See all","查看全部"))}
+            }
+            if(links.isEmpty())Text(t("No entries yet","暂无记录"))
+            for(link in links){
+                TextButton({openSaved(link,key=="plays")},Modifier.fillMaxWidth()){
+                    val title=videoLink(link)?.let{get("title:$it")}.orEmpty()
+                    Text(title.ifBlank{android.net.Uri.decode(link.substringAfter("://"))},Modifier.weight(1f),maxLines=2)
+                }
+            }
+        }
         SleepTimer()
         Summary()
         destinations.drop(1).forEach { i -> OutlinedButton({selectPage(i)},Modifier.fillMaxWidth()){Text(names()[i])} }
@@ -378,11 +420,11 @@ class MainActivity : ComponentActivity() {
         Tools{engines.keys.forEach{engine->
             FilterChip(get("engine","DuckDuckGo")==engine,{put("engine",engine)},{Text(engine)})
         }}
-        Heading(t("Auto-close from launch (changes restart timer)","启动后自动关闭（修改后重新计时）"))
+        Heading(t("Auto-close after inactivity while playback is stopped","停止播放且无操作后自动关闭"))
         Tools{for(hours in 0..12){
             FilterChip(get("sleepHours","1")==hours.toString(),{
                 put("sleepHours",hours.toString())
-                scheduleSleep(defaultSleep())
+                updateVideoTimer()
             },{Text(if(hours==0)t("Off","关闭") else "$hours"+t(" h"," 小时"))})
         }}
         TextButton({put("lang",t("zh","en"))}){Text("English / 简体中文")}

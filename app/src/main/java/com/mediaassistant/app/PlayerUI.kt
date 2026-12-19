@@ -17,7 +17,6 @@ fun MainActivity.playQueue(sources:List<String>){
     runCatching{
         val queue=ArrayList(sources.take(40))
         startForegroundService(Intent(this,Playback::class.java).setAction("start").putStringArrayListExtra("queue",queue))
-        if(!on("noLog"))queue.filter{it.startsWith("content:")||it==safeHistory(it)}.forEach{record("plays",it)}
         page=2
     }.onFailure{fail(t("Cannot start playback","无法播放"))}
 }

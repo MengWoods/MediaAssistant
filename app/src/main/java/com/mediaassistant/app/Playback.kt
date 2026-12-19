@@ -162,6 +162,10 @@ class Playback:Service(){
         runCatching{
             if(audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){fail();return}
             player?.start()
+            if(prefs.getString("noLog","")!="1" && (current.startsWith("content:") || current==safeHistory(current)) && current.length in 1..8192 && !current.contains(10.toChar())){
+                val history=prefs.getString("plays","").orEmpty().lines().filter{it.isNotBlank()}
+                prefs.edit().putString("plays",recent(history,current).joinToString("\n")).apply()
+            }
             Shade.cancelEnd()
             stage.value=Stage.PLAYING
             speed(rate)

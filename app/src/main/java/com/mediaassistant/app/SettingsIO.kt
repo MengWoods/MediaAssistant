@@ -82,6 +82,7 @@ import org.json.JSONObject
     Text(t("Use Player for direct media only. External apps receive the selected URL.","播放器仅适用于媒体直链。外部应用会收到所选链接。"))
 }
 fun MainActivity.openSaved(u:String,play:Boolean){
+    if(youtubeUrl(u)){browse(u);return}
     when(engine(if(play)"player" else get("mode"),u)){
         "player"->{source=if(host(u)!="")u else "";playQueue(listOf(u))}
         "external"->external(u)

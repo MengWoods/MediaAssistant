@@ -19,7 +19,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 
 fun MainActivity.entries(key:String)=get(key).lines().filter{it.isNotBlank()}
 fun MainActivity.record(key:String,url:String){
-    if(url.isNotBlank() && url.length<=8192 && '\n' !in url)put(key,recent(entries(key),url).joinToString("\n"))
+    if(url.isBlank() || url.length>8192 || '\n' in url)return
+    put(key,recent(entries(key),url).joinToString("\n"))
+}
+fun MainActivity.saveTitle(tab:Tab,url:String){
+    val link=videoLink(url)?:return
+    val title=tab.web.title?.trim()?.take(160)?:return
+    if(title.isNotEmpty() && title!="YouTube")put("title:$link",title)
 }
 fun MainActivity.external(url:String){
     if(host(url).isBlank())return
@@ -31,6 +37,7 @@ class Tab(val a:MainActivity,val destination:Int){
     var status by mutableStateOf("")
     var download by mutableStateOf("")
     var dead by mutableStateOf(false)
+    var lastVideo=""
     var playing by mutableStateOf(false)
     var desktop by mutableStateOf(false)
     val web=WebView(a)
@@ -168,7 +175,7 @@ fun MainActivity.browse(url:String){
         BlackButton()
         IconButton({expanded=!expanded;speedBar=false;sizing=false}){Text(if(expanded)"⌃" else "☰")}
         TextButton({speedBar=!speedBar;expanded=false;sizing=false;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
-        IconButton({record("stars",tab.url)}){Text(if(tab.url in entries("stars"))"★" else "☆")}
+        IconButton({record("stars",tab.url);saveTitle(tab,tab.url)}){Text(if(tab.url in entries("stars"))"★" else "☆")}
         IconButton({landscape=!landscape}){
             Icon(androidx.compose.ui.res.painterResource(if(landscape)R.drawable.rotate_portrait else R.drawable.rotate_landscape),
                 if(landscape)t("Auto rotate","自动旋转") else t("Landscape","横屏"))
@@ -278,7 +285,7 @@ val hits=java.util.concurrent.atomic.AtomicInteger()
 
 @Composable
 fun SpeedPopup(speeds:List<Double>,speed:Double,select:(Double)->Unit,dismiss:()->Unit){
-    var closeAt by remember{mutableLongStateOf(0L)}
+    var closeAt by remember{mutableLongStateOf(android.os.SystemClock.uptimeMillis()+1500L)}
     fun finish(){closeAt=android.os.SystemClock.uptimeMillis()+1500L}
     LaunchedEffect(closeAt){
         if(closeAt>0){

@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun videoHistoryKeepsOnlyVideoId(){
+        val link="https://m.youtube.com/watch?v=abcDEF_1234"
+        assertEquals(link,videoLink("https://www.youtube.com/watch?list=foo&v=abcDEF_1234&t=32"))
+        assertEquals(link,videoLink("https://youtu.be/abcDEF_1234?si=private"))
+        assertNull(videoLink("https://www.youtube.com/watch?v=bad"))
+        assertNull(videoLink("https://example.com/watch?v=abcDEF_1234"))
+    }
     @Test fun webAndWidthPreferences(){
         assertTrue(portable("start","7"))
         for(width in listOf("320","480","1600"))assertTrue(portable("pageWidth",width))

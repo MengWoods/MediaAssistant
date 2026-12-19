@@ -36,7 +36,7 @@ fun MainActivity.pageWidth()=get("pageWidth").toIntOrNull()?.coerceIn(320,1600)
     }
 }
 
-private const val WEB_HOME="https://duckduckgo.com/"
+private fun MainActivity.searchHome()=engines[get("engine")] ?: engines.getValue("DuckDuckGo")
 
 fun MainActivity.createReadingView():WebView =
     WebView(this).apply {
@@ -56,7 +56,7 @@ fun MainActivity.createReadingView():WebView =
                 return true
             }
         }
-        loadUrl(WEB_HOME)
+        loadUrl(searchHome())
     }
 
 @Composable fun MainActivity.ReadingPage(){
@@ -67,7 +67,7 @@ fun MainActivity.createReadingView():WebView =
     val focus=LocalFocusManager.current
     var canBack by remember(web){mutableStateOf(web.canGoBack())}
     fun go(){
-        val url=address(input)
+        val url=address(input,get("engine"))
         if(url==null){note(t("Use HTTPS","请输入 HTTPS 网址"));return}
         focus.clearFocus()
         web.loadUrl(url)
@@ -86,7 +86,7 @@ fun MainActivity.createReadingView():WebView =
     BackHandler{if(web.canGoBack())web.goBack() else page=0}
     Column(Modifier.fillMaxSize()){
         Row(verticalAlignment=Alignment.CenterVertically){
-            IconButton({focus.clearFocus();web.loadUrl(WEB_HOME)}){
+            IconButton({focus.clearFocus();web.loadUrl(searchHome())}){
                 Icon(painterResource(R.drawable.web_home),t("Home","首页"))
             }
             IconButton({focus.clearFocus();web.goBack()},enabled=canBack){

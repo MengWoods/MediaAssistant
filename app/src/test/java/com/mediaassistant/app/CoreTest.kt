@@ -26,6 +26,8 @@ class CoreTest {
         listOf("javascript:alert(1)","content://a","file:///tmp/x","http://example.org","https://u:p@a.org","intent://a","https://example.org\\@bad.com").forEach{assertNull(address(it))}
         assertEquals("https://example.org/a",address("example.org/a"))
         assertEquals("https://duckduckgo.com/?q=two+words",address("two words"))
+        assertEquals("https://www.google.com/search?q=two+words",address("two words","Google"))
+        assertEquals("https://example.org/a",address("example.org/a","Bing"))
     }
     @Test fun filterBoundary(){
         assertTrue(blocked("news.test","ad.doubleclick.net"))
@@ -38,6 +40,13 @@ class CoreTest {
         assertEquals(setOf("example.net"),parseDomains(sequenceOf("EXAMPLE.NET","*","not a rule","net","https://a.com")))
     }
     @Test fun settingsAllowlist(){
+        assertTrue(portable("videoIdle","15"))
+        assertTrue(portable("videoIdle","0"))
+        assertFalse(portable("videoIdle","-1"))
+        assertTrue(portable("sleepHours","1"))
+        assertFalse(portable("sleepHours","13"))
+        assertTrue(portable("autoVideo","0"))
+        assertTrue(portable("stopMusic","1"))
         assertTrue(portable("dim","1"))
         assertTrue(portable("adRate","16"))
         assertFalse(portable("adRate","17"))

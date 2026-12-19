@@ -131,8 +131,13 @@ class Playback:Service(){
                 if(m===player&&ready){
                     prefs.edit().remove(key).apply()
                     stage.value=Stage.IDLE
+                    val video=m.videoWidth>0 || m.videoHeight>0
+                    val auto=if(video)prefs.getString("autoVideo","0")=="1" else prefs.getString("stopMusic","0")!="1"
+                    val next=auto && (index<queue.lastIndex || (shuffle && queue.size>1))
+                    if(video && !repeat && !next)Shade.videoEnded()
                     when{
                         repeat->load(index)
+                        !next->stopSelf()
                         shuffle&&queue.size>1->skip(1)
                         index<queue.lastIndex->load(index+1)
                         else->stopSelf()
@@ -157,6 +162,7 @@ class Playback:Service(){
         runCatching{
             if(audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){fail();return}
             player?.start()
+            Shade.cancelEnd()
             stage.value=Stage.PLAYING
             speed(rate)
             handler.removeCallbacks(checkpoint);handler.postDelayed(checkpoint,30000)

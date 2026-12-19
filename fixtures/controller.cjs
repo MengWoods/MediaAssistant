@@ -50,5 +50,15 @@ function movie(){
  b.loadedmetadata();assert(b.muted);b.error();assert(!b.muted)
  ma.speed(16);assert.equal(b.playbackRate,1.5)
  ma.reset();assert.equal(b.playbackRate,1)
+ Object.assign(b,{paused:false,currentTime:4,duration:12,
+  pause(){this.paused=true},play(){this.paused=false;return Promise.resolve()}})
+ ma.control('pause');assert(b.paused)
+ ma.control('toggle');assert(!b.paused)
+ ma.control('forward');assert.equal(b.currentTime,12)
+ ma.control('back');ma.control('back');assert.equal(b.currentTime,0)
+ let track=0
+ document.querySelector=selector=>({getAttribute:()=>null,click(){track+=selector.includes('next-button')?1:-1}})
+ ma.control('next');assert.equal(track,1)
+ ma.control('previous');assert.equal(track,0)
  console.log('PASS controller scenarios')
 })().catch(e=>{console.error(e);process.exit(1)})

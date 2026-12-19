@@ -49,6 +49,34 @@ class StartupTest {
         }
     }
 
+    @Test fun blackOverlayCompletionTimer(){
+        Robolectric.buildActivity(MainActivity::class.java).use { controller ->
+            controller.setup()
+            val activity=controller.get()
+            val main=shadowOf(Looper.getMainLooper())
+            assertTrue(activity.on("hideShorts"))
+            assertFalse(activity.on("autoVideo"))
+            assertFalse(activity.on("stopMusic"))
+            try {
+                Shade.mode="black"
+                Shade.videoEnded()
+                main.idleFor(Duration.ofSeconds(1))
+                Shade.mode=""
+                main.idleFor(Duration.ofSeconds(1))
+                assertEquals(0L,Shade.endedAt)
+                Shade.mode="black"
+                Shade.videoEnded()
+                main.idleFor(Duration.ofMinutes(14))
+                assertFalse(activity.isFinishing)
+                main.idleFor(Duration.ofSeconds(61))
+                assertTrue(activity.isFinishing)
+            } finally {
+                Shade.mode=""
+                Shade.cancelEnd()
+            }
+        }
+    }
+
     @Test fun sleepCanBeCancelledAndRescheduled(){
         Robolectric.buildActivity(MainActivity::class.java).use { controller ->
             controller.setup()

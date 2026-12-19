@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
     var full by mutableStateOf<android.view.View?>(null)
     var callback:android.webkit.WebChromeClient.CustomViewCallback?=null
     fun exitFull(){
+        if(full!=null)current?.preservePlayback()
         full=null
         val old=callback;callback=null;old?.onCustomViewHidden()
     }
@@ -105,6 +106,18 @@ class MainActivity : ComponentActivity() {
         stopService(Intent(this,Shade::class.java))
         stopService(Intent(this,Playback::class.java))
         finishAndRemoveTask()
+    }
+    private fun mediaBusy()=playingTab!=null || Playback.stage.value in listOf(Stage.PLAYING,Stage.PREPARING)
+    private val videoExpiry=Runnable {
+        if(Shade.mode=="black" && Shade.endedAt>0 && !mediaBusy())expire.run()
+        Shade.cancelEnd()
+    }
+    private val updateVideoTimer:()->Unit={
+        sleepHandler.removeCallbacks(videoExpiry)
+        val minutes=get("videoIdle","15").toLongOrNull()?:15L
+        if(Shade.endedAt>0 && minutes>0 && !mediaBusy()){
+            sleepHandler.postDelayed(videoExpiry,(Shade.endedAt+minutes*60000L-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        }else Shade.cancelEnd()
     }
     internal fun scheduleSleep(delay:Long){
         sleepHandler.removeCallbacks(expire)
@@ -158,7 +171,10 @@ class MainActivity : ComponentActivity() {
          .onFailure{fail(t("Could not clear cache","无法清除缓存"))}
     }
     var reading:android.webkit.WebView?=null
-    override fun onDestroy(){reading?.destroy();sleepHandler.removeCallbacks(expire);exitFull();tabs.forEach{it.close()};super.onDestroy()}
+    override fun onDestroy(){
+        if(Shade.timerChanged===updateVideoTimer)Shade.timerChanged=null
+        sleepHandler.removeCallbacks(videoExpiry)
+        reading?.destroy();sleepHandler.removeCallbacks(expire);exitFull();tabs.forEach{it.close()};super.onDestroy()}
     private val notifications=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){
         note(if(it)t("Tap again to start","再次点击启动") else t("Notifications required for safe exit","需要通知权限以安全退出"))
     }
@@ -180,7 +196,7 @@ class MainActivity : ComponentActivity() {
         }.onFailure{fail(t("Check system permissions","检查系统权限"))}
     }
     @Composable fun ShadeButtons(){
-        Text(t("Keep listening with a black overlay. ","黑屏遮住画面，继续听音频。")+
+        Text(t("Black overlay lasts up to 2 hours. Hold controls to use. ","黑屏最长两小时，长按控制播放。")+
             if(on("single"))t("Tap to exit.","单击退出。") else t("Triple tap to exit.","连续三击退出。"))
         Row(Modifier.horizontalScroll(rememberScrollState())){
             Button({activate("black")}){Text(t("Black screen","黑屏"))}
@@ -199,18 +215,22 @@ class MainActivity : ComponentActivity() {
     fun put(key:String,value:String) {
         prefs.edit().putString(key,value).apply()
         revision++
-        if(key=="hideShorts")tabs.forEach{it.install()}
+        if(key=="videoIdle")updateVideoTimer()
+        if(key in listOf("hideShorts","autoVideo","stopMusic"))tabs.forEach{it.install()}
     }
-    fun on(key:String) = get(key)=="1"
+    fun on(key:String) = get(key,if(key=="hideShorts")"1" else "0")=="1"
     fun t(en:String,zh:String)=if(get("lang",Locale.getDefault().language)=="zh") zh else en
     fun note(s:String) = Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
     fun fail(s:String){ error=s; note(s) }
     override fun onResume(){ super.onResume(); revision++ }
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
+        Shade.timerChanged=updateVideoTimer
+        updateVideoTimer()
         state?.getLong("sleepDeadline")?.takeIf{it>0}?.let{
             scheduleSleep((it-SystemClock.elapsedRealtime()).coerceAtLeast(1L))
         }
+        if(state==null)scheduleSleep(defaultSleep())
         if(!prefs.contains("controlsV2")){
             val edit=prefs.edit().putBoolean("controlsV2",true).putString("single","0").putString("hide","0")
             for(k in listOf("filter","skip","accel"))if(!prefs.contains(k))edit.putString(k,"1")
@@ -245,12 +265,15 @@ class MainActivity : ComponentActivity() {
         if(webPage && current==null)newTab()
     }
     @Composable fun Shell(){
+        WebControls()
         for(tab in tabs)key(tab){
             LaunchedEffect(tab){
                 while(!tab.dead){
-                    if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
-                        tab.web.evaluateJavascript("Array.from(document.querySelectorAll('video,audio')).some(v=>!v.paused&&!v.ended)"){
-                            tab.playing=it=="true"
+                    if(Shade.mode=="black" || lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
+                        tab.web.evaluateJavascript("((ended)=>Array.from(document.querySelectorAll('video,audio')).some(v=>!v.paused&&!v.ended)?1:ended?2:0)(window.ma?.takeVideoEnd())"){
+                            tab.playing=it=="1"
+                            if(tab.playing)Shade.cancelEnd()
+                            if(it=="2" && tab.destination==1)Shade.videoEnded()
                         }
                     }
                     kotlinx.coroutines.delay(500)
@@ -299,7 +322,7 @@ class MainActivity : ComponentActivity() {
                 // Keep the AndroidView attached across navigation, fullscreen and PiP.
                 val visible=if(mini)pipTab else current
                 for(tab in tabs)key(tab){
-                    Browser(tab,tab==visible && full==null,sideMenus && tab==visible && !mini && full==null)
+                    Browser(tab,tab==visible,sideMenus && tab==visible && !mini)
                 }
                 if(!webPage && !mini)Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                     .pointerInput(Unit){awaitPointerEventScope{while(true)awaitPointerEvent() }},contentAlignment=Alignment.TopCenter){
@@ -318,11 +341,7 @@ class MainActivity : ComponentActivity() {
                 full?.let{v->
                     BackHandler{exitFull()}
                     androidx.compose.ui.viewinterop.AndroidView({v},Modifier.fillMaxSize().zIndex(2f))
-                    if(!mini)Surface(
-                        modifier=Modifier.align(Alignment.TopStart).zIndex(3f).displayCutoutPadding().padding(6.dp),
-                        shape=androidx.compose.foundation.shape.CircleShape,
-                        color=Color.Black.copy(alpha=0.45f),contentColor=Color.White
-                    ){BlackButton()}
+
                 }
             }
         }
@@ -345,7 +364,27 @@ class MainActivity : ComponentActivity() {
         }
     }
     @Composable fun Heading(s:String)=Text(s,style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+    private fun defaultSleep()=(get("sleepHours","1").toLongOrNull()?.takeIf{it in 0L..12L}?:1L)*3600000L
     @Composable fun Options(){
+        Heading(t("Playback","播放"))
+        Toggle(t("Autoplay next video","视频自动连播"),"autoVideo")
+        Toggle(t("Autoplay next song","音乐自动连播"),"stopMusic",true)
+        Text(t("Close after video ends under black overlay","黑屏下视频播完后自动关闭"))
+        Tools{for(minutes in listOf(0,5,10,15,30,60)){
+            FilterChip(get("videoIdle","15")==minutes.toString(),{put("videoIdle",minutes.toString())},
+                {Text(if(minutes==0)t("Off","关闭") else "$minutes"+t(" min"," 分钟"))})
+        }}
+        Heading(t("Default search engine","默认搜索引擎"))
+        Tools{engines.keys.forEach{engine->
+            FilterChip(get("engine","DuckDuckGo")==engine,{put("engine",engine)},{Text(engine)})
+        }}
+        Heading(t("Auto-close from launch (changes restart timer)","启动后自动关闭（修改后重新计时）"))
+        Tools{for(hours in 0..12){
+            FilterChip(get("sleepHours","1")==hours.toString(),{
+                put("sleepHours",hours.toString())
+                scheduleSleep(defaultSleep())
+            },{Text(if(hours==0)t("Off","关闭") else "$hours"+t(" h"," 小时"))})
+        }}
         TextButton({put("lang",t("zh","en"))}){Text("English / 简体中文")}
         OutlinedButton({section="stars";page=3}){Text(t("Library & history","收藏与历史"))}
         OutlinedButton({page=2}){Text(names()[2])}

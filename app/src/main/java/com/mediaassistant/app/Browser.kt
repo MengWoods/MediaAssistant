@@ -53,7 +53,7 @@ class Tab(val a:MainActivity,val destination:Int){
         web.setDownloadListener{u,_,_,_,_->if(host(u)!="")download=u}
         web.webChromeClient=object:WebChromeClient(){
             override fun onShowCustomView(v:View,c:CustomViewCallback){
-                if(a.full!=null)c.onCustomViewHidden() else {a.callback=c;a.full=v}
+                if(a.full!=null)c.onCustomViewHidden() else {preservePlayback();a.callback=c;a.full=v}
             }
             override fun onHideCustomView(){a.exitFull()}
         }
@@ -94,12 +94,23 @@ class Tab(val a:MainActivity,val destination:Int){
             }
         }
     }
+    private var transition=0
+    fun preservePlayback(){
+        if(dead)return
+        val id=++transition
+        web.evaluateJavascript("Array.from(document.querySelectorAll('video,audio')).some(v=>!v.paused&&!v.ended)"){active->
+            if(active=="true")web.postDelayed({
+                if(!dead && transition==id)web.evaluateJavascript("window.ma?.control('play')",null)
+            },300)
+        }
+    }
     fun install(){
         if(dead||!web.settings.javaScriptEnabled){status="JS off";return}
         val speed=a.get("speed:"+host(url)).toDoubleOrNull()?.takeIf{it in speeds}
         val active=!a.on("allow:"+host(url))
         val rate=if(active && a.on("accel"))a.get("adRate").toIntOrNull()?.takeIf{it in listOf(2,4,8,16)}?:16 else 0
-        val cfg="{hideShorts:${a.on("hideShorts")},rate:$rate,mute:${active && a.on("mute")},skip:${active && a.on("skip")},filter:${active && a.on("filter")}}"
+        val auto=if(destination==6)!a.on("stopMusic") else a.on("autoVideo")
+        val cfg="{queuePolicy:true,music:${destination==6},continueQueue:$auto,hideShorts:${a.on("hideShorts")},rate:$rate,mute:${active && a.on("mute")},skip:${active && a.on("skip")},filter:${active && a.on("filter")}}"
         web.evaluateJavascript(script+"\n;window.ma.install(${speed ?: "null"},$cfg)"){report()}
     }
     fun rate(value:Double){
@@ -157,6 +168,7 @@ fun MainActivity.browse(url:String){
         BlackButton()
         IconButton({expanded=!expanded;speedBar=false;sizing=false}){Text(if(expanded)"⌃" else "☰")}
         TextButton({speedBar=!speedBar;expanded=false;sizing=false;tab.report()}){Text(get("speed:"+host(tab.url),"1")+"×")}
+        IconButton({record("stars",tab.url)}){Text(if(tab.url in entries("stars"))"★" else "☆")}
         IconButton({landscape=!landscape}){
             Icon(androidx.compose.ui.res.painterResource(if(landscape)R.drawable.rotate_portrait else R.drawable.rotate_landscape),
                 if(landscape)t("Auto rotate","自动旋转") else t("Landscape","横屏"))
@@ -185,22 +197,12 @@ fun MainActivity.browse(url:String){
         if(visible && !mini){
             if(!sideMenus)Tools{controls()}
             if(sideMenus && sizing)WidthControl()
-            if(speedBar){
-                val index=speeds.indexOf(get("speed:"+host(tab.url)).toDoubleOrNull()?:1.0).coerceAtLeast(0)
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    TextButton({tab.rate(speeds[(index-1).coerceAtLeast(0)])}){Text("−")}
-                    Slider(index.toFloat(),{tab.rate(speeds[kotlin.math.round(it).toInt()])},
-                        Modifier.weight(1f),valueRange=0f..speeds.lastIndex.toFloat(),steps=speeds.size-2)
-                    TextButton({tab.rate(speeds[(index+1).coerceAtMost(speeds.lastIndex)])}){Text("+")}
-                    TextButton({tab.rate(1.0)}){Text("1×")}
-                }
-            }
             if(expanded){
                 Tools{
                     TextButton({if(w.canGoBack())w.goBack()}){Text("←")}
                     TextButton({if(w.canGoForward())w.goForward()}){Text("→")}
                     TextButton({w.reload()}){Text("↻")}
-                    TextButton({record("stars",tab.url)}){Text(if(tab.url in entries("stars"))"★" else "☆")}
+
                     TextButton({w.loadUrl(if(page==6)"https://music.youtube.com/" else "https://m.youtube.com/")}){Text("⌂")}
                     TextButton({tabs.remove(tab);tab.close();page=0}){Text("×")}
                     TextButton({external(tab.url)}){Text(t("External","外部打开"))}
@@ -222,6 +224,9 @@ fun MainActivity.browse(url:String){
         }
         key(tab){AndroidView({(w.parent as? ViewGroup)?.removeView(w);w},Modifier.fillMaxWidth().weight(1f))}
     }
+    }
+    if(visible && !mini && full==null && speedBar){
+        SpeedPopup(speeds,get("speed:"+host(tab.url)).toDoubleOrNull()?:1.0,tab::rate){speedBar=false}
     }
     if(visible && !mini && tab.download!="")AlertDialog(onDismissRequest={tab.download=""},title={Text(t("Public download","公开下载"))},text={Text(host(tab.download))},confirmButton={
         TextButton({
@@ -270,3 +275,29 @@ fun MainActivity.browse(url:String){
 }
 
 val hits=java.util.concurrent.atomic.AtomicInteger()
+
+@Composable
+fun SpeedPopup(speeds:List<Double>,speed:Double,select:(Double)->Unit,dismiss:()->Unit){
+    var closeAt by remember{mutableLongStateOf(0L)}
+    fun finish(){closeAt=android.os.SystemClock.uptimeMillis()+1500L}
+    LaunchedEffect(closeAt){
+        if(closeAt>0){
+            kotlinx.coroutines.delay((closeAt-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+            dismiss()
+        }
+    }
+    androidx.compose.ui.window.Popup(Alignment.TopCenter, onDismissRequest={dismiss()},
+        properties=androidx.compose.ui.window.PopupProperties(focusable=true,usePlatformDefaultWidth=false)){
+        Surface(Modifier.padding(top=54.dp).fillMaxWidth(),shape=MaterialTheme.shapes.large,
+            color=MaterialTheme.colorScheme.surface.copy(alpha=.88f)){
+            val index=speeds.indexOf(speed).coerceAtLeast(0)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text(" ${speeds[index]}×")
+                Slider(index.toFloat(),{closeAt=0L;select(speeds[kotlin.math.round(it).toInt()])},
+                    Modifier.weight(1f),valueRange=0f..speeds.lastIndex.toFloat(),steps=speeds.size-2,
+                    onValueChangeFinished={finish()})
+                TextButton({select(1.0);finish()}){Text("1×")}
+            }
+        }
+    }
+}

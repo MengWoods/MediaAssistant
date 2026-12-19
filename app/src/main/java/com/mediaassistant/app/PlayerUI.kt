@@ -67,17 +67,14 @@ fun MainActivity.playQueue(sources:List<String>){
         TextButton({s.skip(1)}){Text("▶|")}
         TextButton({s.stopSelf()}){Text(t("Stop","停止"))}
     }
+    var showSpeed by remember{mutableStateOf(false)}
     Tools{
         FilterChip(s.repeat,{s.repeat=!s.repeat},{Text(t("Repeat one","单曲循环"))})
         FilterChip(s.shuffle,{s.shuffle=!s.shuffle},{Text(t("Shuffle","随机"))})
-        TextButton({s.speed(1f)},enabled=stage==Stage.PLAYING){Text("1×")}
+        TextButton({showSpeed=true},enabled=stage==Stage.PLAYING){Text("${s.rate}×")}
     }
-    val steps=speeds.filter{it in 0.5..3.0}.map{it.toFloat()}
-    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-        Text("${s.rate}×")
-        Slider(steps.indexOf(s.rate).coerceAtLeast(0).toFloat(),
-            {s.speed(steps[kotlin.math.round(it).toInt()])},Modifier.weight(1f),
-            enabled=stage==Stage.PLAYING,valueRange=0f..steps.lastIndex.toFloat(),steps=steps.size-2)
+    if(showSpeed && stage==Stage.PLAYING){
+        SpeedPopup(speeds.filter{it in 0.5..3.0},s.rate.toString().toDouble(),{s.speed(it.toFloat())}){showSpeed=false}
     }
     Tools{Text(t("Sleep • min","定时 • 分钟"));listOf(0,15,30,60).forEach{v->FilterChip(v==s.timer,{s.sleep(v)},{Text("$v")})}}
     s.queue.forEachIndexed{i,u->TextButton({s.select(i)}){Text("${i+1}  ${Uri.parse(u).lastPathSegment?:host(u)}",maxLines=1)}}

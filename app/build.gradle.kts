@@ -13,8 +13,8 @@ android {
         applicationId = "com.mediaassistant.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 12
-        versionName = "1.5.1"
+        versionCode = 14
+        versionName = "1.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

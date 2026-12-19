@@ -42,7 +42,28 @@ class ShadeTile:TileService(){
 }
 
 class Shade:Service(){
-    companion object { var mode by mutableStateOf("") }
+    companion object {
+        private var currentMode by mutableStateOf("")
+        var mode:String
+            get()=currentMode
+            set(value){
+                currentMode=value
+                if(value!="black")cancelEnd()
+            }
+        var endedAt=0L
+            private set
+        var timerChanged:(()->Unit)?=null
+        fun cancelEnd(){
+            if(endedAt==0L)return
+            endedAt=0L
+            timerChanged?.invoke()
+        }
+        fun videoEnded(){
+            if(mode!="black")return
+            endedAt=SystemClock.elapsedRealtime()
+            timerChanged?.invoke()
+        }
+    }
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private val p by lazy { getSharedPreferences("local",MODE_PRIVATE) }
     private val handler=Handler(Looper.getMainLooper())
@@ -96,6 +117,7 @@ class Shade:Service(){
         return if(p.getBoolean("panelWanted",false)) START_STICKY else START_NOT_STICKY
     }
     private fun clear(){
+        cancelEnd()
         handler.removeCallbacksAndMessages(null)
         view?.let{runCatching{wm.removeViewImmediate(it)}}
         view=null
@@ -109,7 +131,32 @@ class Shade:Service(){
             params.layoutInDisplayCutoutMode=LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         if(p.getString("dim","")=="1") params.screenBrightness=0.01f
-        val v=View(this)
+        val v=FrameLayout(this)
+        val strip=LinearLayout(this)
+        strip.gravity=Gravity.CENTER
+        val size=(48*resources.displayMetrics.density).toInt()
+        for((label,command) in listOf("⏮" to "previous","−10" to "back","▶Ⅱ" to "toggle","+10" to "forward","⏭" to "next")){
+            strip.addView(TextView(this).apply{
+                text=label
+                gravity=Gravity.CENTER
+                setTextColor(Color.rgb(85,85,85))
+                setOnLongClickListener{controlMedia(command);true}
+            },size,size)
+        }
+        val controls=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            gravity=Gravity.CENTER
+            addView(strip)
+        }
+        val zh=p.getString("lang",java.util.Locale.getDefault().language)=="zh"
+        val single=p.getString("single","")=="1"
+        controls.addView(TextView(this).apply{
+            text=if(zh) "长按按钮触发，"+(if(single)"单击亮屏" else "三击亮屏")
+                else "Hold a button · "+(if(single)"Tap to return" else "Triple tap to return")
+            textSize=12f
+            setTextColor(Color.rgb(85,85,85))
+        })
+        v.addView(controls,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
         v.setBackgroundColor(Color.BLACK)
         fun leave(){
             if(returnPanel) showShade("panel").also{if(!it)stopSelf()} else stopSelf()

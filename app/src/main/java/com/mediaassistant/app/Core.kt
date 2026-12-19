@@ -10,13 +10,14 @@ fun host(url:String)=runCatching {
     require(u.scheme.equals("https",true)&&u.rawUserInfo==null&&u.port in -1..65535)
     u.host.lowercase(Locale.ROOT).trimEnd('.')
 }.getOrDefault("")
-fun address(text:String):String? {
+val engines=mapOf("DuckDuckGo" to "https://duckduckgo.com/", "Google" to "https://www.google.com/", "Bing" to "https://www.bing.com/")
+fun address(text:String,engine:String="DuckDuckGo"):String? {
     val s=text.trim()
     if(s.isEmpty()||s.length>8192||s.contains('\\'))return null
     if(host(s)!="")return s
     if("://" in s||Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(s))return null
     return if('.' in s&&host("https://$s")!="")"https://$s"
-    else "https://duckduckgo.com/?q="+URLEncoder.encode(s,"UTF-8")
+    else (engines[engine]?.let{it+if(engine=="DuckDuckGo")"?q=" else "search?q="} ?: "https://duckduckgo.com/?q=")+URLEncoder.encode(s,"UTF-8")
 }
 fun safeHistory(url:String)=url.substringBefore('#').substringBefore('?')
 fun recent(entries:List<String>,s:String)=(listOf(s)+entries.filter{it!=s}).take(150)
@@ -29,8 +30,11 @@ fun blocked(site:String,request:String,domains:Set<String> = blockedDomains):Boo
 }
 fun nextIndex(index:Int,size:Int,step:Int)=Math.floorMod(index+step,size)
 
-val flagKeys="light oled hideSites noJS noLog filter skip mute accel dim single large fade hide noPip noMusicPip audio largeLandscape hideShorts".split(" ")
+val flagKeys="light oled hideSites noJS noLog filter skip mute accel dim single large fade hide noPip noMusicPip audio largeLandscape hideShorts autoVideo stopMusic".split(" ")
 fun portable(key:String,value:String)=when(key){
+    "sleepHours"->value.toIntOrNull()?.let{it in 0..12}==true
+    "videoIdle"->value in listOf("0","5","10","15","30","60")
+    "engine"->value in engines
     "start"->value in listOf("0","1","2","3","4","6","7")
     "pageWidth"->value.toIntOrNull()?.let{it in 320..1600}==true
     "adRate"->value in listOf("2","4","8","16")

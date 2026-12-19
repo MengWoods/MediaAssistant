@@ -17,6 +17,28 @@ function hideShorts(){
 const media=()=>[...document.querySelectorAll('video,audio')]
 let lastPlaying,compactMode=false,preferred,config={},timer
 const saved=new Map(),seen=new WeakSet(),failed=new WeakSet()
+let blocked=false,videoFinished=false
+function allowPlayback(){blocked=false}
+for(const event of ['pointerdown','keydown'])window.addEventListener(event,allowPlayback,true)
+window.addEventListener('ended',event=>{
+ const m=event.target
+ if(!config.queuePolicy||m!==lastPlaying||saved.has(m)||!m.ended)return
+ if(!config.music)videoFinished=true
+ if(!config.continueQueue){
+  blocked=true
+  event.stopImmediatePropagation()
+ }else if(config.music){
+  // Let the site's queue advance first. Never skip twice.
+  const source=m.currentSrc
+  setTimeout(()=>{
+   if(config.continueQueue&&m.ended&&m.currentSrc===source&&lastPlaying===m&&media().includes(m)&&
+      !media().some(v=>!v.paused&&!v.ended))window.ma.control('next')
+  },1800)
+ }
+},true)
+window.addEventListener('play',event=>{
+ if(blocked&&media().includes(event.target))event.target.pause()
+},true)
 function apply(m,s){try{if(s!=null)m.playbackRate=s}catch{}}
 function restore(m){
  const old=saved.get(m)
@@ -77,6 +99,7 @@ window.addEventListener('pagehide',stop)
 window.ma={
  install(s,c={}){
   stop();preferred=s;config=c
+  if(c.continueQueue||!c.queuePolicy)allowPlayback()
   if(youtube&&c.hideShorts)hideShorts()
   if(c.filter){
    const style=document.createElement('style');style.id='maCosmetic'
@@ -118,6 +141,26 @@ window.ma={
   document.head?.appendChild(style)
  },
  rates(){return media().map(m=>m.playbackRate+'×').join(' / ')||'—'},
- toggle(){const m=media().find(v=>!v.paused)||media()[0];if(m)m.paused?m.play().catch(()=>{}):m.pause()}
+ takeVideoEnd(){const result=videoFinished;videoFinished=false;return result},
+ control(action){
+  if(['play','toggle','next','previous'].includes(action))allowPlayback()
+  const all=media()
+  const m=all.find(v=>!v.paused&&!v.ended)||(all.includes(lastPlaying)?lastPlaying:all[0])
+  if(!m)return
+  if(action==='play')m.play().catch(()=>{})
+  if(action==='pause')m.pause()
+  if(action==='toggle')m.paused?m.play().catch(()=>{}):m.pause()
+  if(action==='forward'||action==='back')m.currentTime=Math.max(0,Math.min(m.duration||Infinity,m.currentTime+(action==='forward'?10:-10)))
+  if(action==='next'||action==='previous'){
+   const next=action==='next'
+   const button=document.querySelector(next?
+    'ytmusic-player-bar .next-button, .ytp-next-button, .player-controls-next-button, button[aria-label="Next video"]':
+    'ytmusic-player-bar .previous-button, .ytp-prev-button, .player-controls-previous-button, button[aria-label="Previous video"]')
+   const player=document.getElementById('movie_player')
+   if(button&&button.getAttribute('aria-disabled')!=='true')button.click()
+   else player?.[next?'nextVideo':'previousVideo']?.()
+  }
+ },
+ toggle(){allowPlayback();const m=media().find(v=>!v.paused)||media()[0];if(m)m.paused?m.play().catch(()=>{}):m.pause()}
 }
 })()
